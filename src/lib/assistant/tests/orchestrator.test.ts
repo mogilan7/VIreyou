@@ -154,4 +154,35 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.message).toContain('Регулярное время отхода ко сну помогает организму восстанавливаться');
     expect(result.message).not.toContain('[USED_CARDS:');
   });
+
+  it('returns ask-specific fallback message when error occurs in ask mode', async () => {
+    vi.spyOn(geminiModule, 'getGeminiModel').mockImplementation(() => {
+      throw new Error('API Timeout');
+    });
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Как распределить белок?',
+      lang: 'ru'
+    });
+
+    expect(result.isFallback).toBe(true);
+    expect(result.message).toBe('Не могу дать точный ответ на основе проверенных данных базы 💛');
+  });
+
+  it('returns daily_review-specific fallback message when error occurs in daily_review mode', async () => {
+    vi.spyOn(geminiModule, 'getGeminiModel').mockImplementation(() => {
+      throw new Error('API Timeout');
+    });
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'daily_review',
+      lang: 'ru'
+    });
+
+    expect(result.isFallback).toBe(true);
+    expect(result.message).toBe('Сегодня без подробного разбора: данные дня сохранены, завтра посмотрим на них вместе 💛');
+  });
 });

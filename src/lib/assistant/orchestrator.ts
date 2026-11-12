@@ -496,9 +496,13 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
   } catch (error) {
     console.error('[ORCHESTRATOR] Error generating response:', error);
 
-    const fallbackMsg = isEn
-      ? 'Data saved for today. Let us look at your trends together tomorrow 💛'
-      : 'Сегодня без подробного разбора: данные дня сохранены, завтра посмотрим на них вместе 💛';
+    const fallbackMsg = mode === 'ask'
+      ? (isEn
+          ? 'I cannot provide this recommendation with sufficient confidence based on verified data 💛'
+          : 'Не могу дать точный ответ на основе проверенных данных базы 💛')
+      : (isEn
+          ? 'Data saved for today. Let us look at your trends together tomorrow 💛'
+          : 'Сегодня без подробного разбора: данные дня сохранены, завтра посмотрим на них вместе 💛');
 
     let messageId: string | undefined;
     if (!input.dryRun) {
