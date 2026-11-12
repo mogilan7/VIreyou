@@ -20,11 +20,15 @@ export interface OrchestratorOutput {
   isFallback: boolean;
   messageId?: string;
   isKnowledgeGap?: boolean;
+  isPartialGap?: boolean;
   redFlagCategory?: string;
 }
 
 const MISSING_CARD_RESPONSE_RU = 'В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛';
 const MISSING_CARD_RESPONSE_EN = 'Our knowledge base does not currently have verified data on this question. I have saved it for our specialist to review 💛';
+
+const PARTIAL_GAP_SUFFIX_RU = 'Это лучше уточнить у специалиста — я передам вопрос 💛';
+const PARTIAL_GAP_SUFFIX_EN = "It's best to check this with our specialist — I'll pass your question on 💛";
 
 function logOrchestratorUsage(mode: string, status: string, usageMetadata?: any) {
   const promptTokens = usageMetadata?.promptTokenCount || 0;
@@ -370,13 +374,40 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       usedCardIds = usedCardsMatch[1].split(',').map(s => s.trim()).filter(Boolean);
     }
 
-    // Clean bracket tags and any leading question restatement from user-facing message
+    // Clean bracket tags from user-facing message
     let cleanMessage = rawResponse
       .replace(/\[NO_MATCHING_CARD\]/gi, '')
       .replace(/\[USED_CARDS:[^\]]+\]/gi, '')
       .trim();
 
-    // Strip leading question restatements (e.g. "Вопрос о дозировке...", "Вы спрашиваете...", "Что касается...")
+    // 6. Check for Knowledge Gap or Partial Gap
+    const gapPhraseRegex = /(?:в\s+базе\s+пока\s+нет\s+проверенных\s+данных|does\s+not\s+currently\s+have\s+verified\s+data)/iu;
+    const gapMatch = cleanMessage.match(gapPhraseRegex);
+
+    let isPartialGap = false;
+    let isFullGap = false;
+
+    if (gapMatch && gapMatch.index !== undefined) {
+      const textBefore = cleanMessage.slice(0, gapMatch.index).trim();
+      if (textBefore.length >= 80 && !noCardMatch && (usedCardIds.length > 0 || mode !== 'ask')) {
+        // Partial gap: keep text before phrase and append specialist forwarding
+        isPartialGap = true;
+        const suffix = isEn ? PARTIAL_GAP_SUFFIX_EN : PARTIAL_GAP_SUFFIX_RU;
+        if (/[.!?;:]\s*$/.test(textBefore)) {
+          cleanMessage = `${textBefore}\n\n${suffix}`;
+        } else if (/,\s*$/.test(textBefore)) {
+          cleanMessage = `${textBefore} ${suffix.charAt(0).toLowerCase()}${suffix.slice(1)}`;
+        } else {
+          cleanMessage = `${textBefore}. ${suffix}`;
+        }
+      } else {
+        isFullGap = true;
+      }
+    } else if (noCardMatch || (usedCardIds.length === 0 && mode === 'ask')) {
+      isFullGap = true;
+    }
+
+    // Strip leading question restatements from final text candidate
     const stripResult = stripLeadingQuestionRestatement(cleanMessage);
     if (stripResult.wasStripped) {
       console.log(`[ORCHESTRATOR] Stripped question restatement: "${stripResult.strippedPhrase}"`);
@@ -387,13 +418,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       }
     }
 
-    // Check if it's a knowledge gap
-    const isMissing = noCardMatch || 
-                      cleanMessage.includes('В базе пока нет проверенных данных') || 
-                      cleanMessage.includes('does not currently have verified data') ||
-                      usedCardIds.length === 0 && mode === 'ask';
-
-    if (isMissing) {
+    if (isFullGap) {
       cleanMessage = isEn ? MISSING_CARD_RESPONSE_EN : MISSING_CARD_RESPONSE_RU;
       
       // Record gap to database for Valya
@@ -429,11 +454,12 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         usedCardIds: [],
         isFallback: false,
         isKnowledgeGap: true,
+        isPartialGap: false,
         messageId
       };
     }
 
-    // 7. Post-model Safety Validation & Number Verification
+    // 7. Post-model Safety Validation & Number Verification on final text
     const safetyCheck = validateLLMOutput(cleanMessage);
     const numbersContract = {
       ...context.metricsSummary,
@@ -453,6 +479,46 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       }
       if (!numbersCheck.valid) {
         console.warn(`[ORCHESTRATOR] Numbers check failed: reasonCode=UNVERIFIED_NUMBERS, unverifiedCount=${numbersCheck.invalidNumbers.length}`);
+      }
+
+      // If partial gap failed validation, drop to full GAP per requirements
+      if (isPartialGap) {
+        cleanMessage = isEn ? MISSING_CARD_RESPONSE_EN : MISSING_CARD_RESPONSE_RU;
+        if (mode === 'ask' && userQuery && !input.dryRun) {
+          await prisma.knowledgeGap.create({
+            data: {
+              user_id: userId,
+              question: userQuery,
+              lang: lang,
+              status: 'new'
+            }
+          }).catch(err => console.error('[ORCHESTRATOR] Error logging knowledge gap on failed partial validation:', err));
+        }
+
+        let messageId: string | undefined;
+        if (!input.dryRun) {
+          const saved = await prisma.assistantMessage.create({
+            data: {
+              user_id: userId,
+              message: cleanMessage,
+              prompt_version: 'v1.0-stage1',
+              used_card_ids: [],
+              model: 'gemini-2.5-flash'
+            }
+          });
+          messageId = saved.id;
+        }
+
+        logOrchestratorUsage(mode, 'GAP', usageMetadata);
+
+        return {
+          message: cleanMessage,
+          usedCardIds: [],
+          isFallback: false,
+          isKnowledgeGap: true,
+          isPartialGap: false,
+          messageId
+        };
       }
 
       const fallbackMsg = mode === 'ask'
@@ -487,7 +553,46 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       };
     }
 
-    // 8. Save and return successful response
+    // 8. If partial gap passed validation: record gap and return partial answer
+    if (isPartialGap) {
+      if (mode === 'ask' && userQuery && !input.dryRun) {
+        await prisma.knowledgeGap.create({
+          data: {
+            user_id: userId,
+            question: userQuery,
+            lang: lang,
+            status: 'new'
+          }
+        }).catch(err => console.error('[ORCHESTRATOR] Error logging partial knowledge gap:', err));
+      }
+
+      let messageId: string | undefined;
+      if (!input.dryRun) {
+        const saved = await prisma.assistantMessage.create({
+          data: {
+            user_id: userId,
+            message: cleanMessage,
+            prompt_version: 'v1.0-stage1-partial-gap',
+            used_card_ids: usedCardIds,
+            model: 'gemini-2.5-flash'
+          }
+        });
+        messageId = saved.id;
+      }
+
+      logOrchestratorUsage(mode, 'PARTIAL_GAP', usageMetadata);
+
+      return {
+        message: cleanMessage,
+        usedCardIds,
+        isFallback: false,
+        isKnowledgeGap: true,
+        isPartialGap: true,
+        messageId
+      };
+    }
+
+    // 9. Save and return successful response
     let messageId: string | undefined;
     if (!input.dryRun) {
       const saved = await prisma.assistantMessage.create({
