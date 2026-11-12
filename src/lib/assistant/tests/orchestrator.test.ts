@@ -416,6 +416,58 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.message).toContain('70');
   });
 
+  it('handles protein remaining with target from User.target_protein as primary source', async () => {
+    (prisma.user.findUnique as any).mockResolvedValue({
+      id: 'test-user-id',
+      age: 35,
+      gender: 'male',
+      height: 180,
+      weight: 75,
+      target_protein: 140,
+      special_groups: []
+    });
+
+    (prisma.$queryRawUnsafe as any).mockResolvedValue([]); // no test in test_results
+
+    (prisma.nutritionLog.findMany as any).mockResolvedValue([
+      { created_at: new Date(), calories: 600, protein: 50, carbs: 60, fat: 20, fiber: 10, plants: ['гречка'] }
+    ]);
+
+    (prisma.knowledgeCard.findMany as any).mockResolvedValue([
+      {
+        id: 'sci_nutrition_protein_001',
+        domain: 'nutrition',
+        layer: 'science',
+        claim: 'Ориентир суточной потребности в белке рассчитывается индивидуально.',
+        contraindications: null,
+        related_content: 'https://vireyou.com'
+      }
+    ]);
+
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'По вашим записям на сейчас вы получили 50 г белка из 140 г. До вашей цели остаётся около 90 г белка.\n[USED_CARDS: sci_nutrition_protein_001]',
+        usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне ещё белка нужно съесть сегодня?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(false);
+    expect(result.usedCardIds).toEqual(['sci_nutrition_protein_001']);
+    expect(result.message).toContain('90');
+  });
+
   it('handles protein without target by offering Protein Shield calculator with link', async () => {
     (prisma.$queryRawUnsafe as any).mockResolvedValue([]); // no protein test passed
 

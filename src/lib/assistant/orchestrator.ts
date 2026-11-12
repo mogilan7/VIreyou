@@ -83,6 +83,7 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
       height: true,
       weight: true,
       target_water: true,
+      target_protein: true,
       activity_level: true,
       goal: true,
       special_groups: true,
@@ -245,15 +246,21 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
   const protein_today_g = Math.round(todayNutrition.reduce((sum, n) => sum + Number(n.protein || 0), 0));
   const water_today_ml = Math.round(todayHydration.reduce((sum, h) => sum + Number(h.volume_ml || 0), 0));
 
-  // Protein target & remaining: strictly from "Белковый щит" test (test_type: 'protein') if passed
-  const proteinTest = tests.find(t => t.test_type === 'protein');
+  // Protein target & remaining hierarchy:
+  // 1) user.target_protein
+  // 2) protein test in test_results (test_type: 'protein')
+  // 3) if no target -> undefined (suggest calculator)
   let protein_target_g: number | undefined;
-  let protein_remaining_g: number | undefined;
-
-  if (proteinTest && proteinTest.score !== null && proteinTest.score !== undefined && Number(proteinTest.score) > 0) {
-    protein_target_g = Math.round(Number(proteinTest.score));
-    protein_remaining_g = Math.max(protein_target_g - protein_today_g, 0);
+  if (user?.target_protein && Number(user.target_protein) > 0) {
+    protein_target_g = Math.round(Number(user.target_protein));
+  } else {
+    const proteinTest = tests.find(t => t.test_type === 'protein');
+    if (proteinTest && proteinTest.score !== null && proteinTest.score !== undefined && Number(proteinTest.score) > 0) {
+      protein_target_g = Math.round(Number(proteinTest.score));
+    }
   }
+
+  const protein_remaining_g = protein_target_g !== undefined ? Math.max(protein_target_g - protein_today_g, 0) : undefined;
 
   // Water target & remaining: current source of water target in bot
   // 1) user.target_water
