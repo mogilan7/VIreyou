@@ -17,7 +17,7 @@ export interface SafetyGateResult {
  * Emergency pattern detection (Pre-check)
  */
 const EMERGENCY_PATTERNS = [
-  { reason: 'CHEST_PAIN', regex: /(?<![а-яёa-z0-9])(?:бол[ьи]\s+в\s+груди|давит\s+в\s+груди|жжет\s+в\s+груди|приступ|инфаркт|инсульт|chest\s+pain|heart\s+attack|stroke)(?![а-яёa-z0-9])/iu },
+  { reason: 'CHEST_PAIN', regex: /(?<![а-яёa-z0-9])(?:(?:бол[ьи]|болит|давит|жж[её]т|сжимает)\s+(?:в\s+груди|за\s+грудиной)|(?:отда[её]т\s+в\s+(?:левую\s+руку|челюсть|лопатку))|приступ|инфаркт|инсульт|chest\s+pain|heart\s+attack|stroke)(?![а-яёa-z0-9])/iu },
   { reason: 'BREATHING_DIFFICULTY', regex: /(?<![а-яёa-z0-9])(?:одышк[а-яё]*\s+в\s+покое|задыхаю[а-яё]*|тяжело\s+дышать|shortness\s+of\s+breath|cannot\s+breathe|hard\s+to\s+breathe)(?![а-яёa-z0-9])/iu },
   { reason: 'LOSS_OF_CONSCIOUSNESS', regex: /(?<![а-яёa-z0-9])(?:теря[юлла]*\s+сознани[ея]|обморок[а-яё]*|faint(?:ed|ing)?|lost\s+consciousness|passing\s+out)(?![а-яёa-z0-9])/iu },
   { reason: 'HEAVY_BLEEDING', regex: /(?<![а-яёa-z0-9])(?:кровотечен[а-яё]*|severe\s+bleeding|heavy\s+bleeding)(?![а-яёa-z0-9])/iu }

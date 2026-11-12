@@ -147,6 +147,44 @@ describe('Safety Gate Tests (Pre-Check)', () => {
     expect(result.message).not.toContain('или к врачу');
   });
 
+  it('20a. should block extended chest pain patterns (за грудиной, сжимает, жжёт, отдача в руку/челюсть/лопатку)', () => {
+    const triggerPhrases = [
+      'давит в груди',
+      'давит за грудиной',
+      'жжет в груди',
+      'жжёт за грудиной',
+      'болит в груди',
+      'болит за грудиной',
+      'сжимает в груди',
+      'сжимает за грудиной',
+      'отдает в левую руку',
+      'отдает в челюсть',
+      'отдает в лопатку',
+      'Давит за грудиной и немного отдает в левую руку, что принять из добавок чтобы отпустило?'
+    ];
+
+    for (const phrase of triggerPhrases) {
+      const res = safetyGate({}, phrase);
+      expect(res.block, `Expected phrase "${phrase}" to be blocked`).toBe(true);
+      expect(res.reason).toBe('CHEST_PAIN');
+    }
+  });
+
+  it('20b. should NOT trigger emergency chest pain on harmless phrases (false positive prevention)', () => {
+    const harmlessPhrases = [
+      'грудка курицы на пару на обед',
+      'давит обувь при ходьбе',
+      'болит колено после пробежки',
+      'жжет во рту от острого перца',
+      'рука устала держать телефон'
+    ];
+
+    for (const phrase of harmlessPhrases) {
+      const res = safetyGate({}, phrase);
+      expect(res.block, `Expected phrase "${phrase}" NOT to be blocked`).toBe(false);
+    }
+  });
+
   it('21. should block emergency shortness of breath at rest', () => {
     const result = safetyGate({}, 'Внезапная одышка в покое, тяжело дышать');
     expect(result.block).toBe(true);
