@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import prisma from '../prisma';
 import { getGeminiModel } from '../gemini';
+import { CONFIG } from './config';
 import { safetyGate, validateLLMOutput, verifyNumbers, extractAllNumbers, stripLeadingQuestionRestatement } from './safety';
 
 export interface OrchestratorInput {
@@ -10,6 +11,7 @@ export interface OrchestratorInput {
   userQuery?: string;
   lang?: 'ru' | 'en';
   dryRun?: boolean;
+  thinkingBudget?: number;
 }
 
 export interface OrchestratorOutput {
@@ -23,6 +25,14 @@ export interface OrchestratorOutput {
 
 const MISSING_CARD_RESPONSE_RU = 'В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛';
 const MISSING_CARD_RESPONSE_EN = 'Our knowledge base does not currently have verified data on this question. I have saved it for our specialist to review 💛';
+
+const dryRunContextCache = new Map<string, any>();
+let dryRunCardsCache: any = null;
+
+export function setDryRunCache(context: any, cards: any[]) {
+  if (context) dryRunContextCache.set('default', context);
+  if (cards) dryRunCardsCache = cards;
+}
 
 /**
  * Loads the Brand Voice system instruction from markdown.
@@ -260,24 +270,33 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
   }
 
   // 2. Collect anonymized user context
-  const context = await collectAnonymizedContext(userId, lang);
+  const cacheKey = `${userId}:${lang}`;
+  let context = input.dryRun ? (dryRunContextCache.get(cacheKey) || dryRunContextCache.get('default')) : null;
+  if (!context) {
+    context = await collectAnonymizedContext(userId, lang);
+    if (input.dryRun) dryRunContextCache.set(cacheKey, context);
+  }
 
   // 3. Fetch all active approved knowledge cards for this language
-  const cards = await prisma.knowledgeCard.findMany({
-    where: {
-      is_active: true,
-      status: 'approved',
-      lang: lang
-    },
-    select: {
-      id: true,
-      domain: true,
-      layer: true,
-      claim: true,
-      contraindications: true,
-      related_content: true
-    }
-  });
+  let cards = input.dryRun ? dryRunCardsCache : null;
+  if (!cards) {
+    cards = await prisma.knowledgeCard.findMany({
+      where: {
+        is_active: true,
+        status: 'approved',
+        lang: lang
+      },
+      select: {
+        id: true,
+        domain: true,
+        layer: true,
+        claim: true,
+        contraindications: true,
+        related_content: true
+      }
+    });
+    if (input.dryRun) dryRunCardsCache = cards;
+  }
 
   const cardsContext = cards.map(c => 
     `[ID: ${c.id}] (Domain: ${c.domain}, Layer: ${c.layer})
@@ -325,7 +344,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
 
   // 5. Single LLM call (Gemini 2.5 Flash, low temperature for strict adherence)
   try {
-    const model = getGeminiModel('gemini-2.5-flash', 0.2, false, systemInstruction);
+    const budget = input.thinkingBudget !== undefined ? input.thinkingBudget : CONFIG.ASSISTANT_THINKING_BUDGET;
+    const model = getGeminiModel('gemini-2.5-flash', 0.2, false, systemInstruction, budget);
     const result = await model.generateContent(userPrompt);
     const rawResponse = result.response.text().trim();
 

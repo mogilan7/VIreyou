@@ -28,6 +28,9 @@ export const CONFIG = {
   // Feature Flags
   FEATURE_ASSISTANT_BETA: true,
   FEATURE_DAILY_ACTION: false,
+
+  // AI Model Configuration
+  ASSISTANT_THINKING_BUDGET: 512,
 };
 
 export const CRISIS_CONTACTS = {
