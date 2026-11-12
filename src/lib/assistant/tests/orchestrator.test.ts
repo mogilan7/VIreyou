@@ -185,4 +185,35 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.isFallback).toBe(true);
     expect(result.message).toBe('Сегодня без подробного разбора: данные дня сохранены, завтра посмотрим на них вместе 💛');
   });
+
+  it('queries specifically knowledgeCard with status="approved" and is_active=true', async () => {
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'Регулярный сон важен для восстановления.\n[USED_CARDS: sci_sleep_001]',
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Почему важен регулярный сон?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(prisma.knowledgeCard.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'approved',
+          is_active: true,
+          lang: 'ru'
+        })
+      })
+    );
+  });
 });

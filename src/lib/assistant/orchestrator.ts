@@ -26,6 +26,15 @@ export interface OrchestratorOutput {
 const MISSING_CARD_RESPONSE_RU = 'В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛';
 const MISSING_CARD_RESPONSE_EN = 'Our knowledge base does not currently have verified data on this question. I have saved it for our specialist to review 💛';
 
+function logOrchestratorUsage(mode: string, status: string, usageMetadata?: any) {
+  const promptTokens = usageMetadata?.promptTokenCount || 0;
+  const outTokens = usageMetadata?.candidatesTokenCount || 0;
+  const thoughtsTokens = (usageMetadata as any)?.thoughtsTokenCount || 0;
+  const costUsd = (promptTokens * 0.30 / 1e6) + ((outTokens + thoughtsTokens) * 2.50 / 1e6);
+  const costRub = costUsd * 95.0;
+  console.log(`[ORCHESTRATOR_USAGE] mode=${mode}, status=${status}, prompt=${promptTokens}, out=${outTokens}, thoughts=${thoughtsTokens}, cost_rub=${costRub.toFixed(4)}`);
+}
+
 const dryRunContextCache = new Map<string, any>();
 let dryRunCardsCache: any = null;
 
@@ -258,6 +267,8 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
         messageId = saved.id;
       }
 
+      logOrchestratorUsage(mode, 'RED_FLAG');
+
       return {
         message: fallbackMsg,
         usedCardIds: [],
@@ -348,6 +359,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
     const model = getGeminiModel('gemini-2.5-flash', 0.2, false, systemInstruction, budget);
     const result = await model.generateContent(userPrompt);
     const rawResponse = result.response.text().trim();
+    const usageMetadata = result.response?.usageMetadata;
 
     // 6. Parse used cards metadata
     const noCardMatch = /\[NO_MATCHING_CARD\]/i.test(rawResponse);
@@ -410,6 +422,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         messageId = saved.id;
       }
 
+      logOrchestratorUsage(mode, 'GAP', usageMetadata);
+
       return {
         message: cleanMessage,
         usedCardIds: [],
@@ -463,6 +477,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         messageId = saved.id;
       }
 
+      logOrchestratorUsage(mode, 'FALLBACK', usageMetadata);
+
       return {
         message: fallbackMsg,
         usedCardIds,
@@ -485,6 +501,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       });
       messageId = saved.id;
     }
+
+    logOrchestratorUsage(mode, 'SUCCESS', usageMetadata);
 
     return {
       message: cleanMessage,
@@ -517,6 +535,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       }).catch(() => null);
       messageId = saved?.id;
     }
+
+    logOrchestratorUsage(mode, 'FALLBACK');
 
     return {
       message: fallbackMsg,

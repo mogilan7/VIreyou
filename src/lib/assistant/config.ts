@@ -30,7 +30,7 @@ export const CONFIG = {
   FEATURE_DAILY_ACTION: false,
 
   // AI Model Configuration
-  ASSISTANT_THINKING_BUDGET: 512,
+  ASSISTANT_THINKING_BUDGET: Number(process.env.ASSISTANT_THINKING_BUDGET ?? 512),
 };
 
 export const CRISIS_CONTACTS = {
