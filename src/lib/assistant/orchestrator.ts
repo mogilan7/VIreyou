@@ -30,13 +30,14 @@ const MISSING_CARD_RESPONSE_EN = 'Our knowledge base does not currently have ver
 const PARTIAL_GAP_SUFFIX_RU = 'Это лучше уточнить у специалиста — я передам вопрос 💛';
 const PARTIAL_GAP_SUFFIX_EN = "It's best to check this with our specialist — I'll pass your question on 💛";
 
-function logOrchestratorUsage(mode: string, status: string, usageMetadata?: any) {
+function logOrchestratorUsage(mode: string, status: string, usageMetadata?: any, reason?: string) {
   const promptTokens = usageMetadata?.promptTokenCount || 0;
   const outTokens = usageMetadata?.candidatesTokenCount || 0;
   const thoughtsTokens = (usageMetadata as any)?.thoughtsTokenCount || 0;
   const costUsd = (promptTokens * 0.30 / 1e6) + ((outTokens + thoughtsTokens) * 2.50 / 1e6);
   const costRub = costUsd * 95.0;
-  console.log(`[ORCHESTRATOR_USAGE] mode=${mode}, status=${status}, prompt=${promptTokens}, out=${outTokens}, thoughts=${thoughtsTokens}, cost_rub=${costRub.toFixed(4)}`);
+  const reasonPart = reason ? `, reason=${reason}` : '';
+  console.log(`[ORCHESTRATOR_USAGE] mode=${mode}, status=${status}${reasonPart}, prompt=${promptTokens}, out=${outTokens}, thoughts=${thoughtsTokens}, cost_rub=${costRub.toFixed(4)}`);
 }
 
 const dryRunContextCache = new Map<string, any>();
@@ -81,6 +82,7 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
       gender: true,
       height: true,
       weight: true,
+      target_water: true,
       activity_level: true,
       goal: true,
       special_groups: true,
@@ -114,7 +116,7 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
       FROM test_results
       WHERE user_id = $1::uuid
       ORDER BY created_at DESC
-      LIMIT 5
+      LIMIT 10
     `, userId).catch(() => [])
   ]);
 
@@ -235,9 +237,70 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
     }))
   };
 
+  // Today derived metrics (calculated in code, not LLM)
+  const todayDateStr = new Date().toISOString().split('T')[0];
+  const todayNutrition = nutrition.filter(n => getDayKey(n.created_at) === todayDateStr);
+  const todayHydration = hydration.filter(h => getDayKey(h.created_at) === todayDateStr);
+
+  const protein_today_g = Math.round(todayNutrition.reduce((sum, n) => sum + Number(n.protein || 0), 0));
+  const water_today_ml = Math.round(todayHydration.reduce((sum, h) => sum + Number(h.volume_ml || 0), 0));
+
+  // Protein target & remaining: strictly from "Белковый щит" test (test_type: 'protein') if passed
+  const proteinTest = tests.find(t => t.test_type === 'protein');
+  let protein_target_g: number | undefined;
+  let protein_remaining_g: number | undefined;
+
+  if (proteinTest && proteinTest.score !== null && proteinTest.score !== undefined && Number(proteinTest.score) > 0) {
+    protein_target_g = Math.round(Number(proteinTest.score));
+    protein_remaining_g = Math.max(protein_target_g - protein_today_g, 0);
+  }
+
+  // Water target & remaining: current source of water target in bot
+  // 1) user.target_water
+  // 2) water test in test_results
+  // 3) formula from weight, age, gender (drink = weight * mlPerKg * sexF * 0.80)
+  let water_target_ml: number | undefined;
+  if (user?.target_water && Number(user.target_water) > 0) {
+    water_target_ml = Math.round(Number(user.target_water));
+  } else {
+    const waterTest = tests.find(t => t.test_type === 'water');
+    if (waterTest && waterTest.score !== null && waterTest.score !== undefined && Number(waterTest.score) > 0) {
+      water_target_ml = Math.round(Number(waterTest.score));
+    } else if (user?.weight && Number(user.weight) > 0) {
+      const mlPerKg = (user.age && user.age >= 66) ? 25 : (user.age && user.age >= 56 ? 30 : 35);
+      const sexF = (user.gender === 'female' || user.gender === 'f') ? 0.95 : 1.0;
+      const drink = Number(user.weight) * mlPerKg * sexF * 0.80;
+      water_target_ml = Math.round(drink / 50) * 50;
+    }
+  }
+
+  const water_remaining_ml = water_target_ml !== undefined ? Math.max(water_target_ml - water_today_ml, 0) : undefined;
+
+  const todayDerived: {
+    protein_today_g: number;
+    protein_target_g?: number;
+    protein_remaining_g?: number;
+    water_today_ml: number;
+    water_target_ml?: number;
+    water_remaining_ml?: number;
+  } = {
+    protein_today_g,
+    water_today_ml
+  };
+
+  if (protein_target_g !== undefined) {
+    todayDerived.protein_target_g = protein_target_g;
+    todayDerived.protein_remaining_g = protein_remaining_g;
+  }
+  if (water_target_ml !== undefined) {
+    todayDerived.water_target_ml = water_target_ml;
+    todayDerived.water_remaining_ml = water_remaining_ml;
+  }
+
   return {
     anonymizedProfile,
-    metricsSummary
+    metricsSummary,
+    todayDerived
   };
 }
 
@@ -271,7 +334,7 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
         messageId = saved.id;
       }
 
-      logOrchestratorUsage(mode, 'RED_FLAG');
+      logOrchestratorUsage(mode, 'RED_FLAG', undefined, gateCheck.reason || 'SAFETY_GATE');
 
       return {
         message: fallbackMsg,
@@ -342,6 +405,15 @@ Related: ${c.related_content || 'None'}`
 6. Если в использованной карточке упомянут калькулятор или тест портала (например, «Белковый щит» или тест водного баланса), обязательно назовите его и приведите точную ссылку из поля Related карточки (например, «Белковый щит: https://vireyou.com/ru/diagnostics/protein»).
 7. Если у использованной карточки есть противопоказания (Contraindications), обязательно упомяните главное ограничение одной короткой нейтральной строкой (например, «при болезни почек норму белка определяет врач»).
 8. Если вопрос задан про определенный возраст или группу, а карточка относится к другой (например, вопрос про 60 лет, а данные карточки для 65+), прямо укажите, для кого приведены эти данные (например: «Для людей старше 65 лет эксперты рекомендуют...»).
+9. ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ И ОСТАТКИ (СЧИТАЕТ КОД, НЕ ВЫЧИСЛЯЙ САМ):
+- Если человек спрашивает, сколько ещё нужно съесть белка или выпить воды сегодня:
+  • Строго запрещено самостоятельно рассчитывать разницу или выдумывать остаток!
+  • Если в блоке ТЕКУЩИЕ ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ есть готовое поле protein_remaining_g или water_remaining_ml — используйте ТОЛЬКО это готовое число.
+  • Обязательно формулируйте с оговоркой: «по вашим записям на сейчас...» (EN: «based on your logs right now...»).
+- Если цели по белку нет (поле protein_target_g отсутствует, так как калькулятор «Белковый щит» не пройден):
+  • Не придумывайте норму и остаток белка!
+  • Назовите, сколько белка уже записано за сегодня (protein_today_g), если есть записи.
+  • Мягко предложите рассчитать индивидуальную норму в калькуляторе «Белковый щит» и приведите точную ссылку: ${isEn ? 'https://vireyou.com/en/diagnostics/protein' : 'https://vireyou.com/ru/diagnostics/protein'}.
 
 ---
 ДОСТУПНЫЕ КАРТОЧКИ БАЗЫ ЗНАНИЙ:
@@ -353,6 +425,9 @@ ${JSON.stringify(context.anonymizedProfile, null, 2)}
 
 ДАННЫЕ И МЕТРИКИ (ЗА 14 ДНЕЙ, СРЕДНИЕ ТОЛЬКО ПО ДНЯМ С ЗАПИСЯМИ):
 ${JSON.stringify(context.metricsSummary, null, 2)}
+
+ТЕКУЩИЕ ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ:
+${JSON.stringify(context.todayDerived, null, 2)}
 
 ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧА: Сформируйте вечерний разбор дня с учётом показателей и покрытия записей.`}
 `;
@@ -447,7 +522,12 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         messageId = saved.id;
       }
 
-      logOrchestratorUsage(mode, 'GAP', usageMetadata);
+      const gapReason = noCardMatch
+        ? 'NO_MATCHING_CARD'
+        : (usedCardIds.length === 0 && mode === 'ask'
+            ? 'NO_CARDS_CITED'
+            : 'GAP_PHRASE');
+      logOrchestratorUsage(mode, 'GAP', usageMetadata, gapReason);
 
       return {
         message: cleanMessage,
@@ -464,6 +544,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
     const numbersContract = {
       ...context.metricsSummary,
       ...context.anonymizedProfile,
+      ...context.todayDerived,
       relevantCards: cards
         .filter(c => usedCardIds.includes(c.id) || usedCardIds.length === 0)
         .map(c => ({
@@ -478,7 +559,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         console.warn(`[ORCHESTRATOR] Safety check failed: violations=${safetyCheck.violations.join(',')}`);
       }
       if (!numbersCheck.valid) {
-        console.warn(`[ORCHESTRATOR] Numbers check failed: reasonCode=UNVERIFIED_NUMBERS, unverifiedCount=${numbersCheck.invalidNumbers.length}`);
+        console.warn(`[ORCHESTRATOR] Numbers check failed: reasonCode=UNVERIFIED_NUMBERS, unverifiedCount=${numbersCheck.invalidNumbers.length}, invalidNumbers=${JSON.stringify(numbersCheck.invalidNumbers)}`);
       }
 
       // If partial gap failed validation, drop to full GAP per requirements
@@ -509,7 +590,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
           messageId = saved.id;
         }
 
-        logOrchestratorUsage(mode, 'GAP', usageMetadata);
+        const failReason = !safetyCheck.isSafe ? (safetyCheck.violations[0] || 'SAFETY_VIOLATION') : 'UNVERIFIED_NUMBERS';
+        logOrchestratorUsage(mode, 'GAP', usageMetadata, failReason);
 
         return {
           message: cleanMessage,
@@ -543,7 +625,10 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
         messageId = saved.id;
       }
 
-      logOrchestratorUsage(mode, 'FALLBACK', usageMetadata);
+      const fallbackReason = !safetyCheck.isSafe
+        ? (safetyCheck.violations[0] || 'SAFETY_VIOLATION')
+        : 'UNVERIFIED_NUMBERS';
+      logOrchestratorUsage(mode, 'FALLBACK', usageMetadata, fallbackReason);
 
       return {
         message: fallbackMsg,
@@ -616,7 +701,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       messageId
     };
 
-  } catch (error) {
+  } catch (error: any) {
     console.error('[ORCHESTRATOR] Error generating response:', error);
 
     const fallbackMsg = mode === 'ask'
@@ -641,7 +726,8 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА: "${userQuery}"` : `ЗАДАЧ
       messageId = saved?.id;
     }
 
-    logOrchestratorUsage(mode, 'FALLBACK');
+    const errReason = error?.name ? `ERROR_${error.name}` : 'ERROR_UNKNOWN';
+    logOrchestratorUsage(mode, 'FALLBACK', undefined, errReason);
 
     return {
       message: fallbackMsg,

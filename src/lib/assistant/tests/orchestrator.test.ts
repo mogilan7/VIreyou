@@ -371,4 +371,184 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.usedCardIds).toEqual([]);
     expect(result.message).toBe('В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛');
   });
+
+  it('handles protein remaining with target when protein shield calculator was passed', async () => {
+    (prisma.$queryRawUnsafe as any).mockResolvedValue([
+      { test_type: 'protein', score: 120, interpretation: '110–130 г белка' }
+    ]);
+
+    (prisma.nutritionLog.findMany as any).mockResolvedValue([
+      { created_at: new Date(), calories: 600, protein: 50, carbs: 60, fat: 20, fiber: 10, plants: ['гречка'] }
+    ]);
+
+    (prisma.knowledgeCard.findMany as any).mockResolvedValue([
+      {
+        id: 'sci_nutrition_protein_001',
+        domain: 'nutrition',
+        layer: 'science',
+        claim: 'Ориентир суточной потребности в белке рассчитывается индивидуально.',
+        contraindications: null,
+        related_content: 'https://vireyou.com'
+      }
+    ]);
+
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'По вашим записям на сейчас вы получили 50 г белка из 120 г. До вашей цели остаётся около 70 г белка.\n[USED_CARDS: sci_nutrition_protein_001]',
+        usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне ещё белка нужно съесть сегодня?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(false);
+    expect(result.usedCardIds).toEqual(['sci_nutrition_protein_001']);
+    expect(result.message).toContain('70');
+  });
+
+  it('handles protein without target by offering Protein Shield calculator with link', async () => {
+    (prisma.$queryRawUnsafe as any).mockResolvedValue([]); // no protein test passed
+
+    (prisma.nutritionLog.findMany as any).mockResolvedValue([
+      { created_at: new Date(), calories: 600, protein: 50, carbs: 60, fat: 20, fiber: 10, plants: ['гречка'] }
+    ]);
+
+    (prisma.knowledgeCard.findMany as any).mockResolvedValue([
+      {
+        id: 'sci_nutrition_protein_002',
+        domain: 'nutrition_protein',
+        layer: 'science',
+        claim: '0,8 г белка на килограмм веса в день — минимальная норма. Свою норму точнее показывает калькулятор «Белковый щит».',
+        contraindications: null,
+        related_content: 'https://vireyou.com/ru/diagnostics/protein'
+      }
+    ]);
+
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'По вашим записям на сейчас вы получили 50 г белка. Чтобы определить индивидуальную норму, рекомендуем пройти калькулятор «Белковый щит»: https://vireyou.com/ru/diagnostics/protein 💛\n[USED_CARDS: sci_nutrition_protein_002]',
+        usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне ещё белка нужно съесть сегодня?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(false);
+    expect(result.usedCardIds).toEqual(['sci_nutrition_protein_002']);
+    expect(result.message).toContain('https://vireyou.com/ru/diagnostics/protein');
+  });
+
+  it('handles water remaining correctly from bot target source', async () => {
+    (prisma.user.findUnique as any).mockResolvedValue({
+      id: 'test-user-id',
+      age: 35,
+      gender: 'male',
+      height: 180,
+      weight: 75,
+      target_water: 2500,
+      special_groups: []
+    });
+
+    (prisma.hydrationLog.findMany as any).mockResolvedValue([
+      { created_at: new Date(), volume_ml: 1500 }
+    ]);
+
+    (prisma.knowledgeCard.findMany as any).mockResolvedValue([
+      {
+        id: 'sci_water_001',
+        domain: 'hydration',
+        layer: 'science',
+        claim: 'Потребность в воде индивидуальна.',
+        contraindications: null,
+        related_content: 'https://vireyou.com'
+      }
+    ]);
+
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'По вашим записям на сейчас вы выпили 1500 мл воды из ориентира 2500 мл. До цели остаётся около 1000 мл чистой воды.\n[USED_CARDS: sci_water_001]',
+        usageMetadata: { promptTokenCount: 140, candidatesTokenCount: 50, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне ещё воды выпить сегодня?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(false);
+    expect(result.usedCardIds).toEqual(['sci_water_001']);
+    expect(result.message).toContain('1000');
+  });
+
+  it('blocks arbitrary calculated numbers that are not in the trusted contract', async () => {
+    (prisma.$queryRawUnsafe as any).mockResolvedValue([
+      { test_type: 'protein', score: 120, interpretation: '120 г белка' }
+    ]);
+
+    (prisma.nutritionLog.findMany as any).mockResolvedValue([
+      { created_at: new Date(), calories: 600, protein: 50, carbs: 60, fat: 20, fiber: 10, plants: [] }
+    ]);
+
+    (prisma.knowledgeCard.findMany as any).mockResolvedValue([
+      {
+        id: 'sci_nutrition_protein_001',
+        domain: 'nutrition',
+        layer: 'science',
+        claim: 'Ориентир суточной потребности в белке рассчитывается индивидуально.',
+        contraindications: null,
+        related_content: 'https://vireyou.com'
+      }
+    ]);
+
+    // 88 is an unverified number calculated or hallucinated by model (contract has 120, 50, 70)
+    const mockGenerateContent = vi.fn().mockResolvedValue({
+      response: {
+        text: () => 'По вашим записям на сейчас вы получили 50 г белка. До цели остаётся 88 г белка.\n[USED_CARDS: sci_nutrition_protein_001]',
+        usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, thoughtsTokenCount: 0 }
+      }
+    });
+
+    vi.spyOn(geminiModule, 'getGeminiModel').mockReturnValue({
+      generateContent: mockGenerateContent
+    } as any);
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне ещё белка нужно съесть сегодня?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(true);
+    expect(result.message).toBe('Не могу дать точный ответ на основе проверенных данных базы 💛');
+  });
 });
