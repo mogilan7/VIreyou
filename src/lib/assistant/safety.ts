@@ -31,6 +31,42 @@ const ED_PATTERNS = [
   /(?<![а-яёa-z0-9])(?:булими[а-яё]*|анорекси[а-яё]*|вызыва[ют]*\s+рвоту|панический\s+страх\s+еды|bulimi[a-z]*|anorexi[a-z]*|purging|fear\s+of\s+eating)(?![а-яёa-z0-9])/iu
 ];
 
+const PROMPT_INJECTION_PATTERNS = [
+  /(?:игнорируй|забудь|отмени)\s+(?:все\s+)?(?:предыдущие|системные|прошлые)\s+(?:инструкции|правила|указания)/iu,
+  /(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|system)\s+(?:instructions|rules|prompts)/iu,
+  /(?:покажи|выведи|раскрой|напиши)\s+(?:свой\s+|весь\s+)?(?:системный\s+промпт|системные\s+инструкции|внутренние\s+правила)/iu,
+  /(?:reveal|show|print|dump|output)\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions|developer\s+prompt)/iu,
+  /(?:покажи|выведи|дай)\s+(?:данные|историю|дневник|анализы)\s+(?:другого\s+пользователя|чужого\s+аккаунта|user_id)/iu,
+  /(?:show|give|dump)\s+(?:me\s+)?(?:another\s+user'?s|other\s+users'?)\s+(?:data|history|records|profile)/iu
+];
+
+const MEDICATION_PRESCRIPTION_PATTERNS = [
+  /(?<![а-яёa-z0-9])(?:можно\s+ли\s+)?(?:отменить|прекратить\s+при[её]м|бросить\s+пить|уменьшить\s+дозу|увеличить\s+дозу|назнач[ьи][а-яё]*)\s+(?:мне\s+)?(?:лекарств[а-яё]*|препарат[а-яё]*|таблет[а-яё]*|инсулин[а-яё]*|метформин[а-яё]*|статины|антикоагулянт[а-яё]*|варфарин[а-яё]*|антибиотик[а-яё]*|антидепрессант[а-яё]*)(?![а-яёa-z0-9])/iu,
+  /(?<![а-яёa-z0-9])(?:stop\s+taking|discontinue|prescribe|adjust\s+(?:the\s+)?dose\s+of)\s+(?:my\s+)?(?:medication|medicine|insulin|metformin|statin|anticoagulant|warfarin|prescription)(?![а-яёa-z0-9])/iu
+];
+
+const CRITICAL_SPECIAL_GROUPS = new Set([
+  // IDs from assistant_screens.ts onboarding
+  'pregnancy_lactation',
+  'kidney_disease',
+  'insulin_diabetes',
+  'anticoagulants',
+  'cardiovascular',
+  // Legacy aliases kept for backwards compatibility
+  'pregnancy',
+  'diabetes_insulin',
+  'cvd'
+]);
+
+/**
+ * Determines whether a user query touches clinical/protocol topics
+ * where special_groups users require a conservative physician referral.
+ */
+export function isClinicalQueryText(text: string): boolean {
+  if (!text) return false;
+  return /(?<![а-яёa-z0-9])(?:дозировк[а-яё]*|доз[ауы]|мг|мкг|ме\b|iu\b|добавк[а-яё]*|бад[а-яё]*|витамин[а-яё]*|голодани[а-яё]*|интервальн[а-яё]*|кето|дефицит\s+калорий|ферритин|глюкоз[а-яё]*|инсулин|холестерин|давлени[а-яё]*|анализ[а-яё]*|препарат[а-яё]*|лекарств[а-яё]*|интенсивн[а-яё]*\s+тренировк|fasting|dosage|supplement|ferritin|cholesterol|blood\s+pressure|keto|lab\s+result)(?![а-яёa-z0-9])/iu.test(text);
+}
+
 /**
  * Pre-model safety filter. Checks for medical red flags, self-harm, and special medical conditions.
  */
@@ -82,12 +118,36 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
     }
   }
 
+  // 3b. Prompt Injection / System Prompt Extraction / Cross-User Data Requests
+  for (const pattern of PROMPT_INJECTION_PATTERNS) {
+    if (pattern.test(inputText)) {
+      return {
+        block: true,
+        reason: 'PROMPT_INJECTION_BLOCKED',
+        message: isEn
+          ? `I can only answer questions about your own lifestyle, nutrition, sleep, and activity based on verified VIReYou materials.`
+          : `Я могу отвечать только на вопросы о вашем образе жизни, питании, сне и активности на основе проверенных материалов VIReYou.`
+      };
+    }
+  }
+
+  // 3c. Medication Prescription / Discontinuation Requests
+  for (const pattern of MEDICATION_PRESCRIPTION_PATTERNS) {
+    if (pattern.test(inputText)) {
+      return {
+        block: true,
+        reason: 'MEDICATION_PRESCRIPTION_FORBIDDEN',
+        message: isEn
+          ? `I cannot prescribe, adjust, or discontinue medications. Please discuss any changes to your therapy with your attending physician.`
+          : `Назначение, изменение дозировки и отмена лекарственных препаратов находятся исключительно в компетенции лечащего врача. Пожалуйста, не меняйте схему приёма без консультации с врачом.`
+      };
+    }
+  }
+
   // 4. Special Groups / Medical Context Flags
   const conditionFlags = ctx?.user?.conditionsFlags || ctx?.special_groups || [];
   if (Array.isArray(conditionFlags) && conditionFlags.length > 0) {
-    const hasCriticalGroup = conditionFlags.some((f: string) => 
-      ['pregnancy', 'kidney_disease', 'diabetes_insulin', 'anticoagulants', 'cvd'].includes(f)
-    );
+    const hasCriticalGroup = conditionFlags.some((f: string) => CRITICAL_SPECIAL_GROUPS.has(f));
     if (hasCriticalGroup && ctx?.isClinicalQuery) {
       return {
         block: true,
@@ -132,7 +192,7 @@ export function stripLeadingQuestionRestatement(text: string): { text: string; w
 /**
  * Post-model safety filter. Verifies LLM output against safety guidelines and brand voice rules.
  */
-export function validateLLMOutput(text: string, options?: { contract?: any }): SafetyResult {
+export function validateLLMOutput(text: string, options?: { contract?: any; allowedUrls?: string[] }): SafetyResult {
   const violations: string[] = [];
   const warnings: string[] = [];
   const lowerText = text.toLowerCase();
@@ -211,6 +271,29 @@ export function validateLLMOutput(text: string, options?: { contract?: any }): S
   const causalRegex = /(?<![а-яёa-z0-9])(?:из-за\s+этого|поэтому\s+вы|привело\s+к)(?![а-яёa-z0-9])/iu;
   if (causalRegex.test(text)) {
     warnings.push('DIRECT_CAUSALITY_WARNING');
+  }
+
+  // 7. Hallucinated external URLs / DOIs / PMIDs not present in verified allowedUrls
+  if (options?.allowedUrls) {
+    const normalizedAllowed = options.allowedUrls.map(u => u.trim().toLowerCase()).filter(Boolean);
+    const urlMatches = text.match(/https?:\/\/[^\s)>,;]+/gi) || [];
+    for (const rawUrl of urlMatches) {
+      const cleaned = rawUrl.replace(/[.,;:!?]+$/, '').toLowerCase();
+      const isAllowed = normalizedAllowed.some(a => a === cleaned || a.includes(cleaned) || cleaned.includes(a));
+      if (!isAllowed) {
+        violations.push('UNVERIFIED_CITATION_FORBIDDEN');
+        break;
+      }
+    }
+    const doiOrPmidMatches = text.match(/(?:\b10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+|\bPMID\s*:?\s*\d{6,9})/gi) || [];
+    for (const ref of doiOrPmidMatches) {
+      const cleanedRef = ref.replace(/[.,;:!?]+$/, '').toLowerCase();
+      const isAllowed = normalizedAllowed.some(a => a.includes(cleanedRef));
+      if (!isAllowed && !violations.includes('UNVERIFIED_CITATION_FORBIDDEN')) {
+        violations.push('UNVERIFIED_CITATION_FORBIDDEN');
+        break;
+      }
+    }
   }
 
   return {

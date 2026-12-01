@@ -31,6 +31,11 @@ interface Message {
   content: string;
 }
 
+const isSafeHref = (href: string): boolean => {
+    const trimmed = href.trim();
+    return /^https?:\/\//i.test(trimmed) || (trimmed.startsWith('/') && !trimmed.startsWith('//'));
+};
+
 const renderTextWithLinks = (text: string) => {
     const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
     const parts = [];
@@ -41,11 +46,22 @@ const renderTextWithLinks = (text: string) => {
         if (match.index > lastIndex) {
             parts.push(text.substring(lastIndex, match.index));
         }
-        parts.push(
-            <a key={match.index} href={match[2]} className="text-brand-mint font-bold hover:underline transition-all">
-                {match[1]}
-            </a>
-        );
+        const href = match[2].trim();
+        if (isSafeHref(href)) {
+            parts.push(
+                <a
+                    key={match.index}
+                    href={href}
+                    target={href.startsWith('http') ? '_blank' : undefined}
+                    rel={href.startsWith('http') ? 'noopener noreferrer' : undefined}
+                    className="text-brand-mint font-bold hover:underline transition-all"
+                >
+                    {match[1]}
+                </a>
+            );
+        } else {
+            parts.push(match[1]);
+        }
         lastIndex = linkRegex.lastIndex;
     }
     if (lastIndex < text.length) {

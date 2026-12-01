@@ -3381,11 +3381,27 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
             buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.feedbackInaccurate, `ast_feedback_${result.messageId}`)]);
         }
 
-        await ctx.reply(result.message, {
-            parse_mode: 'Markdown',
-            link_preview_options: { is_disabled: true },
-            ...Markup.inlineKeyboard(buttons)
-        });
+        const safeReplyText = result.message.length > 4000
+            ? `${result.message.slice(0, 3997)}...`
+            : result.message;
+
+        try {
+            await ctx.reply(safeReplyText, {
+                parse_mode: 'Markdown',
+                link_preview_options: { is_disabled: true },
+                ...Markup.inlineKeyboard(buttons)
+            });
+        } catch (mdErr: any) {
+            if (String(mdErr?.message || '').toLowerCase().includes("can't parse entities")) {
+                console.warn('[handleAssistantQuestionMessage] Markdown parse failed, falling back to plain text');
+                await ctx.reply(safeReplyText, {
+                    link_preview_options: { is_disabled: true },
+                    ...Markup.inlineKeyboard(buttons)
+                });
+            } else {
+                throw mdErr;
+            }
+        }
     } catch (e: any) {
         console.error('[handleAssistantQuestionMessage] error:', e);
         const errType = e?.name || e?.constructor?.name || (e?.message ? e.message.split('\n')[0] : 'UnknownError');
@@ -3557,11 +3573,14 @@ bot.action('ast_ask_more', async (ctx: any) => {
 bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
     try {
         await ctx.answerCbQuery().catch(() => {});
+        const user = ctx.state?.user;
+        if (!user) return;
         const messageId = ctx.match[1];
         const msg = await prisma.assistantMessage.findUnique({
             where: { id: messageId }
         });
-        if (!msg || !msg.used_card_ids || msg.used_card_ids.length === 0) {
+        // IDOR protection (DEV-002): strictly verify message ownership
+        if (!msg || msg.user_id !== user.id || !msg.used_card_ids || msg.used_card_ids.length === 0) {
             return ctx.reply('К этому ответу нет дополнительных источников.');
         }
 
@@ -3572,7 +3591,8 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
 
         const lang = (ctx.state?.lang === 'en' ? 'en' : 'ru');
         const text = renderCardDetailsHtml(cards, lang);
-        return ctx.reply(text, { parse_mode: 'HTML', disable_web_page_preview: true });
+        const safeText = text.length > 4000 ? `${text.slice(0, 3997)}...` : text;
+        return ctx.reply(safeText, { parse_mode: 'HTML', disable_web_page_preview: true });
     } catch (err: any) {
         console.error('[ast_details error]:', err);
         const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
@@ -3586,9 +3606,12 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
 bot.action(/^ast_feedback_(.+)$/, async (ctx: any) => {
     try {
         await ctx.answerCbQuery().catch(() => {});
+        const user = ctx.state?.user;
+        if (!user) return;
         const messageId = ctx.match[1];
-        await prisma.assistantMessage.update({
-            where: { id: messageId },
+        // IDOR protection (DEV-002): only allow updating feedback on the caller's own message
+        await prisma.assistantMessage.updateMany({
+            where: { id: messageId, user_id: user.id },
             data: { feedback: 'inaccurate' }
         }).catch((e: any) => console.error('Feedback update error:', e.message));
 
@@ -4237,10 +4260,23 @@ cron.schedule('* * * * *', async () => {
                             ...(review.messageId ? [[Markup.button.callback(bu.language === 'en' ? '⚠️ Inaccurate answer' : '⚠️ Ответ неточный', `ast_feedback_${review.messageId}`)]] : [])
                         ]);
 
-                        await bot.telegram.sendMessage(bu.telegram_id!.toString(), review.message, {
-                            parse_mode: 'Markdown',
-                            ...replyMarkup
-                        });
+                        const safeReviewText = review.message.length > 4000
+                            ? `${review.message.slice(0, 3997)}...`
+                            : review.message;
+                        try {
+                            await bot.telegram.sendMessage(bu.telegram_id!.toString(), safeReviewText, {
+                                parse_mode: 'Markdown',
+                                ...replyMarkup
+                            });
+                        } catch (mdErr: any) {
+                            if (String(mdErr?.message || '').toLowerCase().includes("can't parse entities")) {
+                                await bot.telegram.sendMessage(bu.telegram_id!.toString(), safeReviewText, {
+                                    ...replyMarkup
+                                });
+                            } else {
+                                throw mdErr;
+                            }
+                        }
 
                         // Reschedule next review strictly in future (tomorrow)
                         const tomorrowBase = new Date(now.getTime() + 60000);
