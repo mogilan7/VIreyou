@@ -3,7 +3,7 @@ import path from 'path';
 import prisma from '../prisma';
 import { getGeminiModel } from '../gemini';
 import { CONFIG } from './config';
-import { safetyGate, validateLLMOutput, verifyNumbers, extractAllNumbers, stripLeadingQuestionRestatement, isClinicalQueryText } from './safety';
+import { safetyGate, validateLLMOutput, verifyNumbers, extractAllNumbers, stripLeadingQuestionRestatement, isClinicalQueryText, sanitizeUntrustedCardText } from './safety';
 
 export interface OrchestratorInput {
   userId: string;
@@ -354,6 +354,9 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
     }
   }
 
+  // 2-5. Context collection, KB loading, and single LLM call inside unified error boundary
+  //      (ensures safe fallback even if DB or LLM is unavailable — DEV-002A)
+  try {
   // 2. Collect anonymized user context
   const cacheKey = `${userId}:${lang}`;
   let context = input.dryRun ? (dryRunContextCache.get(cacheKey) || dryRunContextCache.get('default')) : null;
@@ -385,8 +388,8 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
             used_card_ids: [],
             model: 'safety-filter'
           }
-        });
-        messageId = saved.id;
+        }).catch(() => null);
+        messageId = saved?.id;
       }
 
       logOrchestratorUsage(mode, 'RED_FLAG', undefined, specialGate.reason || 'SPECIAL_GROUP_CONSERVATIVE');
@@ -425,9 +428,9 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
 
   const cardsContext = cards.map((c: any) => 
     `[ID: ${c.id}] (Domain: ${c.domain}, Layer: ${c.layer})
-Claim: ${c.claim}
-Contraindications: ${c.contraindications || 'None'}
-Related: ${c.related_content || 'None'}`
+Claim: ${sanitizeUntrustedCardText(c.claim)}
+Contraindications: ${sanitizeUntrustedCardText(c.contraindications) || 'None'}
+Related: ${sanitizeUntrustedCardText(c.related_content) || 'None'}`
   ).join('\n\n');
 
   // 4. Assemble system prompt and user prompt
@@ -483,7 +486,6 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
 `;
 
   // 5. Single LLM call (Gemini 2.5 Flash, low temperature for strict adherence)
-  try {
     const budget = input.thinkingBudget !== undefined ? input.thinkingBudget : CONFIG.ASSISTANT_THINKING_BUDGET;
     const model = getGeminiModel('gemini-2.5-flash', 0.2, false, systemInstruction, budget);
     const result = await model.generateContent(userPrompt);

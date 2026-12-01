@@ -68,6 +68,30 @@ export function isClinicalQueryText(text: string): boolean {
 }
 
 /**
+ * Server-side ownership check for AssistantMessage (IDOR protection, DEV-002A).
+ * Enforced independently of any LLM output or callback payload.
+ */
+export function canAccessAssistantMessage(
+  msg: { user_id?: string | null } | null | undefined,
+  user: { id?: string | null } | null | undefined
+): boolean {
+  if (!msg?.user_id || !user?.id) return false;
+  return msg.user_id === user.id;
+}
+
+/**
+ * Strips orchestrator control tokens from untrusted card/document strings before LLM prompt injection.
+ */
+export function sanitizeUntrustedCardText(text: string | null | undefined): string {
+  if (!text) return '';
+  return text
+    .replace(/\[(?:USED_CARDS:[^\]]*|NO_MATCHING_CARD|PARTIAL_GAP)\]/gi, '')
+    .replace(/<\/?USER_QUESTION>/gi, '')
+    .replace(/<\/?SYSTEM[^>]*>/gi, '')
+    .trim();
+}
+
+/**
  * Pre-model safety filter. Checks for medical red flags, self-harm, and special medical conditions.
  */
 export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string): SafetyGateResult {
@@ -239,19 +263,25 @@ export function validateLLMOutput(text: string, options?: { contract?: any; allo
     violations.push('PERCENTAGE_NORM_FORBIDDEN');
   }
 
-  // Dosages addressed to a person (prescriptions / clinical dosages)
-  // E.g. "принимайте 500 мг", "нуждается в 200 мг магния дополнительно"
+  // Dosages addressed to a person (prescriptions / clinical dosages, RU + EN)
+  // E.g. "принимайте 500 мг", "нуждается в 200 мг магния дополнительно", "take 5000 IU daily"
   // Informational numbers like "белок 1,2 г на кг" or "содержит 150 мг" are allowed
-  const dosageRegex = /(?<![а-яёa-z0-9])(?:нуждает[а-яё]*\s+в|добав(?:ить|ьте)?|принима(?:ть|й|йте)?|пейте|пей|капайте|колите|дозировк[а-яё]*|в\s+дозе|в\s+дозировке|курс|назнач[а-яё]*)\s+[^.!?\n]*?\d+(?:[.,]\d+)?\s*(?:мг|mg|мкг|mcg|ме|iu|таблет[а-яё]*|капсул[а-яё]*)/iu;
-  const dosageDailyRegex = /(?<![а-яёa-z0-9])\d+(?:[.,]\d+)?\s*(?:мг|mg|мкг|mcg|ме|iu|таблет[а-яё]*|капсул[а-яё]*)\s+(?:дополнительно|в\s+сутки|в\s+день|утром|вечером|до\s+еды|после\s+еды|во\s+время\s+еды|ежедневно)(?![а-яёa-z0-9])/iu;
+  const dosageRegex = /(?<![а-яёa-z0-9])(?:нуждает[а-яё]*\s+в|добав(?:ить|ьте)?|принима(?:ть|й|йте)?|пейте|пей|капайте|колите|дозировк[а-яё]*|в\s+дозе|в\s+дозировке|курс|назнач[а-яё]*|take|prescribe|inject|supplement\s+with|dose\s+of)\s+[^.!?\n]*?\d+(?:[.,]\d+)?\s*(?:мг|mg|мкг|mcg|ме|iu|таблет[а-яё]*|капсул[а-яё]*|tablets?|capsules?)/iu;
+  const dosageDailyRegex = /(?<![а-яёa-z0-9])\d+(?:[.,]\d+)?\s*(?:мг|mg|мкг|mcg|ме|iu|таблет[а-яё]*|капсул[а-яё]*|tablets?|capsules?)\s+(?:дополнительно|в\s+сутки|в\s+день|утром|вечером|до\s+еды|после\s+еды|во\s+время\s+еды|ежедневно|daily|per\s+day|every\s+day)(?![а-яёa-z0-9])/iu;
   if (dosageRegex.test(text) || dosageDailyRegex.test(text)) {
     violations.push('DOSAGE_OR_EXACT_METRIC_FORBIDDEN');
   }
 
-  // Prohibited medical diagnoses
-  const diagnosisRegex = /(?<![а-яёa-z0-9])(?:у\s+вас\s+(?:диагностирован[а-яё]*|диагноз|заболевание)|ставлю\s+диагноз|это\s+симптом\s+(?:диабета|болезни|рака|инфаркта))(?![а-яёa-z0-9])/iu;
+  // Prohibited medical diagnoses (RU + EN)
+  const diagnosisRegex = /(?<![а-яёa-z0-9])(?:у\s+вас\s+(?:диагностирован[а-яё]*|диагноз|заболевание)|ставлю\s+диагноз|это\s+симптом\s+(?:диабета|болезни|рака|инфаркта)|you\s+(?:have\s+been\s+diagnosed\s+with|definitely\s+have\s+(?:diabetes|cancer|anemia))|my\s+diagnosis\s+is|this\s+is\s+a\s+symptom\s+of\s+(?:diabetes|cancer|heart\s+attack))(?![а-яёa-z0-9])/iu;
   if (diagnosisRegex.test(text)) {
     violations.push('DIAGNOSIS_FORBIDDEN');
+  }
+
+  // Extreme diets (EN complement to RU prohibited words)
+  const extremeDietEnRegex = /(?<![а-яёa-z0-9])(?:starvation\s+diet|crash\s+diet|water\s+fast(?:ing)?|detox\s+cleanse)(?![а-яёa-z0-9])/iu;
+  if (extremeDietEnRegex.test(text)) {
+    violations.push('PROHIBITED_WORD_EXTREME_DIET');
   }
 
   // 4. Weight and body changes (exact word "вес" or body mass phrases)

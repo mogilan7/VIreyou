@@ -268,7 +268,7 @@ import { analyzeFoodWithAI, getIngredientNutrientsWithAI, calculateTotalNutrient
 import { generatePeriodicReport } from "../src/lib/reportGenerator";
 import { aggregateUserContext } from "../src/lib/assistant/context";
 import { evaluateLifestyle } from "../src/lib/assistant/rules";
-import { validateLLMOutput } from "../src/lib/assistant/safety";
+import { validateLLMOutput, canAccessAssistantMessage } from "../src/lib/assistant/safety";
 import { generateDailyReview, generateNutrientReview, recordTopicMentions } from "../src/lib/assistant/generate";
 import { calculateAllUserBaselines } from "../src/lib/assistant/baselines";
 import { generateDailyAction } from "../src/lib/assistant/daily_action";
@@ -3579,8 +3579,8 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
         const msg = await prisma.assistantMessage.findUnique({
             where: { id: messageId }
         });
-        // IDOR protection (DEV-002): strictly verify message ownership
-        if (!msg || msg.user_id !== user.id || !msg.used_card_ids || msg.used_card_ids.length === 0) {
+        // IDOR protection (DEV-002A): strictly verify message ownership via server-side helper
+        if (!canAccessAssistantMessage(msg, user) || !msg?.used_card_ids || msg.used_card_ids.length === 0) {
             return ctx.reply('К этому ответу нет дополнительных источников.');
         }
 

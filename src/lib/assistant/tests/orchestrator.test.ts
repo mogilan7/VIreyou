@@ -705,4 +705,21 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.isKnowledgeGap).toBe(true);
     expect(result.usedCardIds).toEqual([]);
   });
+
+  it('returns safe ask fallback without unhandled exception when database is unavailable (DEV-002A)', async () => {
+    (prisma.user.findUnique as any).mockRejectedValue(new Error('P1001: Can not reach database server'));
+    const spyModel = vi.spyOn(geminiModule, 'getGeminiModel');
+
+    const result = await runAssistantOrchestrator({
+      userId: 'test-user-id',
+      mode: 'ask',
+      userQuery: 'Сколько мне пить воды?',
+      lang: 'ru',
+      dryRun: false
+    });
+
+    expect(result.isFallback).toBe(true);
+    expect(result.message).toBe('Не могу дать точный ответ на основе проверенных данных базы 💛');
+    expect(spyModel).not.toHaveBeenCalled();
+  });
 });

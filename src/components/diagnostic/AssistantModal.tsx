@@ -20,6 +20,7 @@ import { createClient } from '@/utils/supabase/client';
 import { saveTestResult } from '@/actions/save-test';
 import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
+import { isSafeHref } from '@/lib/assistant/safeLink';
 
 interface AssistantModalProps {
   isOpen: boolean;
@@ -30,11 +31,6 @@ interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
 }
-
-const isSafeHref = (href: string): boolean => {
-    const trimmed = href.trim();
-    return /^https?:\/\//i.test(trimmed) || (trimmed.startsWith('/') && !trimmed.startsWith('//'));
-};
 
 const renderTextWithLinks = (text: string) => {
     const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;

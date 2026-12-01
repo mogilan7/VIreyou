@@ -1,13 +1,14 @@
 "use server";
 
-import { getGeminiModel } from "@/lib/gemini";
-import { safetyGate } from "@/lib/assistant/safety";
-import { getClientIp, hashRateLimitKey, checkDbRateLimit } from "@/lib/rate-limit/dbRateLimit";
+import { getGeminiModel } from "../../lib/gemini";
+import { safetyGate } from "../../lib/assistant/safety";
+import { getClientIp, hashRateLimitKey, checkDbRateLimit } from "../../lib/rate-limit/dbRateLimit";
+import { checkRateLimit } from "../../lib/rateLimit";
 
 function sanitizeField(val: unknown, maxLen: number = 64): string {
   if (val === null || val === undefined) return 'не указано';
   const cleaned = String(val)
-    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F\r\n\t]+/g, ' ')
     .replace(/[<>]/g, '')
     .trim()
     .slice(0, maxLen);
@@ -15,21 +16,37 @@ function sanitizeField(val: unknown, maxLen: number = 64): string {
 }
 
 export async function talkToAssistant(messages: any[], formData: any) {
-  // 1. Rate limiting (DEV-002): protects Gemini quota from unauthenticated automated abuse
+  // 1. Rate limiting (DEV-002A): DB-backed rate limit with in-memory failover if DB is unavailable.
+  //    getClientIp() prioritizes trusted Vercel Edge headers (x-real-ip / x-vercel-forwarded-for)
+  //    and rightmost x-forwarded-for to resist IP spoofing.
+  const ip = await getClientIp();
+  const memFallback = () => checkRateLimit(`portal_assistant:${ip}`, { intervalMs: 3600_000, maxRequests: 20 });
+
+  let rateAllowed = true;
   try {
-    const ip = await getClientIp();
-    const rateCheck = await checkDbRateLimit(hashRateLimitKey(ip, 'portal_assistant_ip'), 20, 3600, 'fail-open');
+    const rateCheck = await checkDbRateLimit(hashRateLimitKey(ip, 'portal_assistant_ip'), 20, 3600, 'fail-closed');
     if (!rateCheck.allowed) {
-      return {
-        content: "Слишком много запросов к ассистенту. Пожалуйста, повторите попытку позже.",
-        role: "assistant"
-      };
+      // Distinguish real limit hit vs DB error: if remaining === 0 & DB failed, fall back to memory limiter
+      rateAllowed = false;
     }
   } catch (rlErr) {
-    console.warn('[Assistant] Rate limit check warning:', rlErr);
+    console.warn('[Assistant] DB rate limit error, falling back to in-memory limiter:', rlErr);
+    rateAllowed = memFallback().success;
   }
 
-  // 2. Bounded input normalization + pre-model safety gate (DEV-002)
+  // Always enforce secondary in-memory ceiling as defense-in-depth
+  if (rateAllowed && !memFallback().success) {
+    rateAllowed = false;
+  }
+
+  if (!rateAllowed) {
+    return {
+      content: "Слишком много запросов к ассистенту. Пожалуйста, повторите попытку позже.",
+      role: "assistant"
+    };
+  }
+
+  // 2. Bounded input normalization + pre-model safety gate across ALL user turns AND formData (DEV-002A)
   const safeMessages = Array.isArray(messages)
     ? messages
         .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -37,9 +54,22 @@ export async function talkToAssistant(messages: any[], formData: any) {
         .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }))
     : [];
 
-  const latestUserMsg = [...safeMessages].reverse().find(m => m.role === 'user')?.content || '';
-  if (latestUserMsg) {
-    const gate = safetyGate({ userText: latestUserMsg, user: { lang: 'ru' } });
+  const userTextsToScreen: string[] = safeMessages
+    .filter(m => m.role === 'user')
+    .map(m => m.content);
+
+  if (formData && typeof formData === 'object') {
+    const rawFormText = Object.values(formData)
+      .filter((v): v is string | number => typeof v === 'string' || typeof v === 'number')
+      .map(v => String(v))
+      .join(' ');
+    if (rawFormText.trim()) {
+      userTextsToScreen.push(rawFormText);
+    }
+  }
+
+  for (const text of userTextsToScreen) {
+    const gate = safetyGate({ userText: text, user: { lang: 'ru' } });
     if (gate.block && gate.message) {
       return {
         content: gate.message,
@@ -185,7 +215,10 @@ export async function talkToAssistant(messages: any[], formData: any) {
     };
   } catch (error: any) {
     console.error("Assistant Error:", error);
-    throw new Error(error.message || "Ошибка при обращении к ИИ");
+    return {
+      content: "Сервис ассистента временно недоступен. Пожалуйста, попробуйте ещё раз чуть позже.",
+      role: "assistant"
+    };
   }
 }
 
