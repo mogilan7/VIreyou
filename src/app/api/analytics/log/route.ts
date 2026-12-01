@@ -10,7 +10,7 @@ import {
 } from '@/lib/analytics/attribution';
 import {
     verifySignedInternalCookie,
-    verifyInternalActivationToken,
+    verifyServerTestHarnessToken,
 } from '@/lib/analytics/internal-auth';
 import { classifyPortalTraffic } from '@/lib/analytics/bot-classifier';
 
@@ -21,9 +21,14 @@ const RESERVED_SERVER_META_KEYS = new Set([
     'payload_kind',
     'traffic_class',
     'bot_signals',
+    'is_in_app_browser',
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function scrubSecretQueryParams(raw: string): string {
+    return raw.replace(/([?&])(internal|t|token|code)=[^&#\s]*/gi, '$1$2=[redacted]');
+}
 
 function sanitizeClientMeta(rawMeta: any): Record<string, any> {
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
@@ -34,8 +39,12 @@ function sanitizeClientMeta(rawMeta: any): Record<string, any> {
         if (RESERVED_SERVER_META_KEYS.has(k)) {
             continue; // Никогда не принимаем служебные флаги исключения от клиента
         }
-        if (typeof v === 'string' && isSensitiveValue(v)) {
-            clean[k] = '[redacted]';
+        if (typeof v === 'string') {
+            if (isSensitiveValue(v)) {
+                clean[k] = '[redacted]';
+            } else {
+                clean[k] = scrubSecretQueryParams(v);
+            }
         } else {
             clean[k] = v;
         }
@@ -76,7 +85,7 @@ export async function POST(req: NextRequest) {
         const internalCookieVal = req.cookies.get('vireyou_internal')?.value;
         const hasValidInternalCookie = await verifySignedInternalCookie(internalCookieVal);
         const testHeaderToken = req.headers.get('x-vireyou-test-token');
-        const hasValidTestHeader = await verifyInternalActivationToken(testHeaderToken);
+        const hasValidTestHeader = await verifyServerTestHarnessToken(testHeaderToken);
 
         const isInternal = Boolean(
             hasValidInternalCookie ||
@@ -136,6 +145,7 @@ export async function POST(req: NextRequest) {
             });
             trafficClassificationMeta = {
                 traffic_class: classification.traffic_class,
+                ...(classification.is_in_app_browser ? { is_in_app_browser: true } : {}),
                 ...(classification.bot_signals.length > 0 ? { bot_signals: classification.bot_signals } : {}),
             };
         }
@@ -158,7 +168,7 @@ export async function POST(req: NextRequest) {
                 utm_medium: normalizedUtm.utm_medium,
                 utm_campaign: normalizedUtm.utm_campaign,
                 utm_content: normalizedUtm.utm_content,
-                path: typeof path === 'string' ? path.slice(0, 256) : null,
+                path: typeof path === 'string' ? scrubSecretQueryParams(path).slice(0, 256) : null,
                 meta: eventMeta
             }
         });

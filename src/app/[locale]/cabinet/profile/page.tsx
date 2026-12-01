@@ -4,6 +4,7 @@ import ProfileForm from "./ProfileForm";
 import { createClient } from '@/utils/supabase/server';
 import prisma from '@/lib/prisma';
 import { getTranslations } from "next-intl/server";
+import { createOneTimeTelegramLinkUrl } from '@/lib/auth/telegramLinkToken';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,10 +15,16 @@ export default async function ProfilePage() {
     const { data: { user } } = await supabase.auth.getUser();
 
     let profile = null;
+    let telegramLinkUrl: string | null = null;
     if (user) {
         profile = await prisma.profiles.findUnique({
             where: { id: user.id }
         });
+        try {
+            telegramLinkUrl = await createOneTimeTelegramLinkUrl(user.id);
+        } catch (err) {
+            console.warn('[PROFILE] Failed to create one-time Telegram link token:', err);
+        }
     }
 
 
@@ -40,7 +47,7 @@ export default async function ProfilePage() {
                 </div>
 
                 {/* Telegram Bot Connection Card */}
-                {user?.email && (
+                {user?.email && telegramLinkUrl && (
                     <div className="bg-white p-8 rounded-3xl border border-brand-sage/40 shadow-sm max-w-2xl mt-8">
                         <div className="flex items-center gap-4 mb-4">
                             <div className="p-3 rounded-2xl bg-teal-50 text-teal-600">
@@ -52,15 +59,15 @@ export default async function ProfilePage() {
                             </div>
                         </div>
                         <p className="text-sm text-brand-gray mb-6">
-                            Подключите бота, чтобы отправлять отчеты прямо в мессенджер. Бот автоматически занесет данные в ваш календарь.
+                            Подключите бота, чтобы отправлять отчеты прямо в мессенджер. Одноразовая ссылка действует 15 минут.
                         </p>
                         <a 
-                            href={`https://t.me/SayAndSaveBot?start=${Buffer.from(user.email).toString('base64')}`} 
+                            href={telegramLinkUrl} 
                             target="_blank" 
                             rel="noopener noreferrer" 
                             className="inline-flex items-center gap-2 px-6 py-3.5 bg-brand-leaf text-white rounded-2xl font-medium hover:bg-brand-leaf/90 transition-all shadow-sm hover:shadow-md active:scale-95"
                         >
-                            🚀 Подключить Telegram-бота
+                            🚀 Подключить Telegram-бота (@vireyou_bot)
                         </a>
                     </div>
                 )}

@@ -18,6 +18,9 @@ import { NextRequest } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { middleware } from '../../src/middleware';
 import { POST as analyticsLogPost } from '../../src/app/api/analytics/log/route';
+import { GET as internalActivateGet } from '../../src/app/api/analytics/internal-activate/route';
+import { GET as internalStatusGet } from '../../src/app/api/analytics/internal-status/route';
+import { GET as internalDeactivateGet } from '../../src/app/api/analytics/internal-deactivate/route';
 import {
     parseBotStartPayload,
     buildPortalToBotUrl,
@@ -25,9 +28,14 @@ import {
     TELEGRAM_START_MAX_LENGTH,
 } from '../../src/lib/analytics/attribution';
 import {
-    getInternalActivationToken,
+    getServerTestHarnessToken,
+    createTimedActivationToken,
     createSignedInternalCookieValue,
 } from '../../src/lib/analytics/internal-auth';
+import {
+    createOneTimeTelegramLinkToken,
+    consumeOneTimeTelegramLinkToken,
+} from '../../src/lib/auth/telegramLinkToken';
 import { exportWeeklyMetrics } from '../export-weekly-metrics';
 
 const prisma = new PrismaClient();
@@ -60,8 +68,9 @@ async function getFunnelSnapshot() {
 
 async function runAll() {
     const runTag = `test_dev001_${Date.now()}`;
-    const testToken = (await getInternalActivationToken()) || '';
-    const signedInternalCookie = (await createSignedInternalCookieValue()) || '';
+    const testToken = (await getServerTestHarnessToken()) || '';
+    const signedCookieObj = await createSignedInternalCookieValue();
+    const signedInternalCookie = signedCookieObj?.value || '';
     const baseline = await getFunnelSnapshot();
 
     try {
@@ -575,35 +584,37 @@ async function runAll() {
         const hasIgBot = exportRes.csvContent.includes('7. Instagram → Telegram');
         const hasMandatoryPortal = exportRes.csvContent.includes('instagram;bio;profile;portal;');
         const hasMandatoryBot = exportRes.csvContent.includes('instagram;bio;profile;telegram_bot;');
-        const noTestLeakInCsv = !exportRes.csvContent.includes('dev001_test') && !exportRes.csvContent.includes('test_val');
-        const passT12 = hasIgPortal && hasIgBot && hasMandatoryPortal && hasMandatoryBot && noTestLeakInCsv;
+        const hasTrafficClassSection = exportRes.csvContent.includes('КЛАССИФИКАЦИЯ ТРАФИКА ПОРТАЛА');
+        const noTestLeakInCsv = !exportRes.csvContent.includes('dev001_test') && !exportRes.csvContent.includes('test_val') && !exportRes.csvContent.includes('test_check');
+        const passT12 = hasIgPortal && hasIgBot && hasMandatoryPortal && hasMandatoryBot && hasTrafficClassSection && noTestLeakInCsv;
         record(
             'T12',
             'Формирование еженедельной выгрузки',
-            'CSV содержит секции Instagram Portal/Telegram, обязательные строки bio/profile, без утечки тестов',
-            `igPortal=${hasIgPortal}, igBot=${hasIgBot}, bioPortal=${hasMandatoryPortal}, bioBot=${hasMandatoryBot}, clean=${noTestLeakInCsv}`,
+            'CSV содержит секции Instagram Portal/Telegram, обязательные строки bio/profile, traffic_class, без утечки тестов и test_val/test_check',
+            `igPortal=${hasIgPortal}, igBot=${hasIgBot}, bioPortal=${hasMandatoryPortal}, bioBot=${hasMandatoryBot}, trafficClass=${hasTrafficClassSection}, clean=${noTestLeakInCsv}`,
             passT12,
             `saved=${testCsvPath}, breakdown_rows=${exportRes.channelBreakdownCount}`
         );
 
         // =========================================================================
-        // T14 — Отсутствие двойного учёта регистраций (P2002 защита по autoEmail)
+        // T14 — Отсутствие двойного учёта регистраций (P2002 защита по User_telegram_id_unique_idx с РАЗНЫМ email!)
         // =========================================================================
         let p2002Caught = false;
-        const botAutoEmail = createdBotUser.email;
+        let p2002Constraint = '';
         try {
             const dup = await prisma.user.create({
                 data: {
                     id: crypto.randomUUID(),
-                    email: botAutoEmail, // same deterministic tg_<tgId>@vireyou.com email
+                    email: `dev001_test_diff_email_${Date.now()}@vireyou.com`, // DIFFERENT email, SAME telegram_id!
                     telegram_id: testBotTgId,
                     role: 'client',
                 }
             });
             createdUserIds.push(dup.id);
         } catch (err: any) {
-            if (err?.code === 'P2002' || String(err?.message).includes('Unique constraint')) {
+            if (err?.code === 'P2002' || String(err?.message).includes('Unique constraint') || String(err?.message).includes('User_telegram_id_unique_idx')) {
                 p2002Caught = true;
+                p2002Constraint = String(err?.meta?.target || err?.code || 'P2002');
             }
         }
         const botUsersWithTgId = await prisma.user.count({ where: { telegram_id: testBotTgId } });
@@ -611,10 +622,10 @@ async function runAll() {
         record(
             'T14',
             'Отсутствие двойного учёта регистраций и повторно обработанных событий',
-            'Уникальный индекс User_email_key блокирует параллельный дубль (P2002), bot_signup=1',
-            `p2002Caught=${p2002Caught}, usersWithTgId=${botUsersWithTgId}, bot_signup=${signupCountT06}`,
+            'Частичный уникальный индекс User_telegram_id_unique_idx блокирует дубль telegram_id даже с другим email (P2002), bot_signup=1',
+            `p2002Caught=${p2002Caught} (${p2002Constraint}), usersWithTgId=${botUsersWithTgId}, bot_signup=${signupCountT06}`,
             passT14,
-            'DB unique constraint (User_email_key) + bot P2002 fallback verified'
+            'DB partial unique index User_telegram_id_unique_idx verified with distinct email + same telegram_id'
         );
 
         // =========================================================================
@@ -850,6 +861,69 @@ async function runAll() {
             `unsignedCookieGranted=${unsignedCookieGranted}, is_internal=${spoofMeta.is_internal}, is_test=${spoofMeta.is_test}, sid=${spoofDb?.session_id?.slice(0, 8)}`,
             passSec01,
             `event_id=${spoofLogRes.id?.slice(0, 8)} (deleted in cleanup)`
+        );
+
+        // =========================================================================
+        // SEC-02 — Проверка v2 активации/статуса/деактивации тестового режима (DEV-001 п. 7)
+        // =========================================================================
+        const timedToken = await createTimedActivationToken(120);
+        const actRes = await internalActivateGet(
+            new NextRequest(`https://vireyou.com/api/analytics/internal-activate?t=${encodeURIComponent(timedToken!.token)}`)
+        );
+        const actCookie = actRes.cookies.get('vireyou_internal')?.value || '';
+        const actLocation = actRes.headers.get('location') || '';
+        const actRefPolicy = actRes.headers.get('referrer-policy') || '';
+        const actCacheCtrl = actRes.headers.get('cache-control') || '';
+
+        const statusRes = await internalStatusGet(
+            new NextRequest('https://vireyou.com/api/analytics/internal-status', {
+                headers: { cookie: `vireyou_internal=${actCookie}`, accept: 'application/json' }
+            })
+        );
+        const statusJson = await statusRes.json();
+
+        const deactRes = await internalDeactivateGet();
+        const deactHtml = await deactRes.text();
+        const deactClearedCookie = deactRes.cookies.get('vireyou_internal')?.value === '';
+
+        const passSec02 = actRes.status === 303
+            && actLocation.endsWith('/api/analytics/internal-status')
+            && !actLocation.includes('t=')
+            && actRefPolicy === 'no-referrer'
+            && actCacheCtrl.includes('no-store')
+            && actCookie.startsWith('v2.')
+            && statusJson.internal_mode === true
+            && deactRes.status === 200
+            && deactClearedCookie
+            && deactHtml.includes('отключён');
+        record(
+            'SEC-02',
+            'Безопасная активация, подтверждение статуса и отключение тестового режима (п. 7)',
+            '303 без токена в URL + no-referrer + no-store + HttpOnly v2 кука -> status=true (0 portal_visit) -> deactivate удаляет куку',
+            `status=${actRes.status}, loc=${actLocation}, refPolicy=${actRefPolicy}, active=${statusJson.internal_mode}, cookieCleared=${deactClearedCookie}`,
+            passSec02,
+            'Verified /api/analytics/internal-activate, internal-status, internal-deactivate'
+        );
+
+        // =========================================================================
+        // SEC-03 — Одноразовая привязка Telegram (lt_<32hex>, DEV-001 п. 4)
+        // =========================================================================
+        const ltToken = await createOneTimeTelegramLinkToken(testPortalUserId);
+        const ltParsed = parseBotStartPayload(ltToken);
+        const consumedFirst = await consumeOneTimeTelegramLinkToken(ltToken);
+        const consumedSecond = await consumeOneTimeTelegramLinkToken(ltToken); // replay MUST fail!
+        const passSec03 = ltParsed.kind === 'link_token'
+            && ltParsed.isSensitive === true
+            && ltParsed.safePayload === '[redacted_link]'
+            && consumedFirst === testPortalUserId
+            && consumedSecond === null;
+        record(
+            'SEC-03',
+            'Одноразовый токен привязки Telegram lt_<32hex> и защита от повторного использования (п. 4)',
+            '1-е потребление возвращает userId, повторное (replay) = null, в аналитику попадает [redacted_link]',
+            `kind=${ltParsed.kind}, safe=${ltParsed.safePayload}, firstMatch=${consumedFirst === testPortalUserId}, replayNull=${consumedSecond === null}`,
+            passSec03,
+            'Verified SHA-256 hashed single-use token in SystemSetting + attribution redaction'
         );
     } finally {
         // Очищаем ТОЛЬКО синтетические записи текущего прогона

@@ -10,6 +10,15 @@ export const INTERNAL_USER_IDS: string[] = [
 
 export const INTERNAL_COOKIE_NAME = 'vireyou_internal';
 
+/**
+ * Исторические тестовые метки (неразрушающее исключение из чистых метрик воронки и выгрузок).
+ * Исходные записи в БД не изменяются и не удаляются.
+ */
+export const HISTORICAL_TEST_SOURCES: string[] = [
+    'test_val',
+    'test_check',
+];
+
 export function isInternalUserId(userId: string | null | undefined): boolean {
     if (!userId) return false;
     return INTERNAL_USER_IDS.includes(userId);

@@ -30,6 +30,7 @@ export type BotPayloadKind =
     | 'referral'
     | 'squad'
     | 'link'
+    | 'link_token'
     | 'marathon'
     | 'email_legacy'
     | 'internal_test'
@@ -48,6 +49,7 @@ export interface ParsedBotPayload extends AttributionFields {
     refId: string | null;
     squadId: string | null;
     linkUserId: string | null;
+    linkToken: string | null;
     legacyEmail: string | null;
 }
 
@@ -164,8 +166,8 @@ export function isSensitiveValue(raw: string | null | undefined): boolean {
     if (trimmed.includes('@')) return true;
     // JWT token pattern (eyJ...)
     if (/^eyJ[A-Za-z0-9_-]{8,}/.test(trimmed)) return true;
-    // Explicit auth/secret prefixes
-    if (/^(link_|token_|auth_|secret_|bearer[\s_]|session_|pwd_|pass_)/i.test(trimmed)) return true;
+    // Explicit auth/secret prefixes (включая одноразовые токены привязки lt_)
+    if (/^(lt_|link_|token_|auth_|secret_|bearer[\s_]|session_|pwd_|pass_)/i.test(trimmed)) return true;
     // Base64-encoded email check
     if (/^[A-Za-z0-9+/=_-]{8,}$/.test(trimmed) && !trimmed.includes('--')) {
         const decoded = tryDecodeBase64Utf8(trimmed);
@@ -340,6 +342,7 @@ export function parseBotStartPayload(rawPayload: string | null | undefined): Par
         refId: null,
         squadId: null,
         linkUserId: null,
+        linkToken: null,
         legacyEmail: null,
     };
 
@@ -349,7 +352,18 @@ export function parseBotStartPayload(rawPayload: string | null | undefined): Par
 
     const payload = rawPayload.trim();
 
-    // 1. Служебные/технические привязки (чувствительные)
+    // 1. Служебные/технические привязки (чувствительные — никогда не попадают в аналитику)
+    if (payload.startsWith('lt_')) {
+        return {
+            ...baseEmpty,
+            rawPayload: payload,
+            safePayload: '[redacted_link]',
+            kind: 'link_token',
+            isSensitive: true,
+            linkToken: payload,
+        };
+    }
+
     if (payload.startsWith('link_')) {
         return {
             ...baseEmpty,

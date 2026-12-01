@@ -24,6 +24,7 @@ process.on('uncaughtException', (err) => {
 import prisma from "../src/lib/prisma";
 import { mergeUserAccounts } from "../src/lib/auth/mergeUsers";
 import { sortTelegramAccounts } from "../src/lib/auth/telegramUser";
+import { consumeOneTimeTelegramLinkToken } from "../src/lib/auth/telegramLinkToken";
 
 function generateAutoLoginUrl(user: { email: string; telegram_id?: string | number | bigint | null }, locale: string = 'ru'): string {
     const secret = process.env.JWT_SECRET;
@@ -879,13 +880,14 @@ bot.command('start', async (ctx: any) => {
       }
   };
 
-  // 2. Проверяем, не является ли payload служебной привязкой (link_ или legacy base64-email).
+  // 2. Проверяем, не является ли payload служебной привязкой (lt_<token>, legacy link_<uuid> или legacy base64-email).
   // Маркетинговые payload (ig_*, yt_*, web_*) строго исключены из email-распознавания в parseBotStartPayload.
   const email: string | null = parsed.legacyEmail;
   const linkUserId: string | null = parsed.linkUserId;
+  const linkToken: string | null = parsed.linkToken;
 
   // 3. Telegram-First онбординг для ВСЕХ пользователей без email/link привязки
-  if (!email && !linkUserId && tgId) {
+  if (!email && !linkUserId && !linkToken && tgId) {
       const autoEmail = `tg_${tgId}@vireyou.com`;
       let userRecord = await prisma.user.findFirst({
           where: {
@@ -1039,91 +1041,77 @@ bot.command('start', async (ctx: any) => {
       }
   }
 
-  // Handle deep link from web platform (sensitive link_<uuid> redacted in logStartEvent)
-  if (linkUserId) {
+  // 4. Безопасная одноразовая привязка по криптографическому токену lt_<32hex> (DEV-001 п. 4)
+  if (linkToken) {
     try {
-        const user = await prisma.user.findUnique({ where: { id: linkUserId } });
+        const targetUserId = await consumeOneTimeTelegramLinkToken(linkToken);
+        if (!targetUserId) {
+            await logStartEvent(null, false);
+            return ctx.reply("❌ Ссылка для привязки Telegram недействительна, уже использована или истекла (срок действия — 15 минут). Обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз.");
+        }
+
+        const user = await prisma.user.findUnique({ where: { id: targetUserId } });
         if (!user) {
             await logStartEvent(null, false);
-            return ctx.reply("❌ Аккаунт не найден. Попробуйте еще раз с сайта.");
+            return ctx.reply("❌ Аккаунт не найден. Попробуйте ещё раз из личного кабинета на vireyou.com.");
         }
-        
-        await prisma.user.update({
-            where: { id: user.id },
-            data: { telegram_id: ctx.from.id.toString(), telegram_username: ctx.from.username || null }
-        });
 
-        await logStartEvent(user, true);
-        
-        ctx.state.user = user;
-        ctx.state.lang = user.language || 'ru';
-        await ctx.reply("✅ Telegram успешно привязан! Добро пожаловать.");
-        return sendWelcomeMenu(ctx, user);
-    } catch (e: any) {
-        console.error("Deep link error:", e);
-        return ctx.reply("❌ Произошла ошибка при привязке. Пожалуйста, обратитесь в поддержку.");
-    }
-  }
+        const tgIdStr = ctx.from.id.toString();
 
-  // Legacy email link branch (email redacted in logStartEvent)
-  await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
-
-  try {
-    if (!email) {
-      return ctx.reply(t(ctx.state.lang, 'Auth.userNotFound'));
-    }
-    const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
-      return ctx.reply(t(ctx.state.lang, 'Auth.userNotFound'));
-    }
-
-    const tgIdStr = ctx.from.id.toString();
-    // Check if there was a placeholder account for this tgId to merge
-    const placeholderUser = await prisma.user.findFirst({
-        where: {
-            OR: [
-                { telegram_id: tgIdStr },
-                { email: `tg_${tgIdStr}@vireyou.com` }
-            ],
-            id: { not: user.id }
+        // Защита от конфликта привязки: не перезаписываем и не удаляем существующие профили
+        if (user.telegram_id && user.telegram_id !== tgIdStr) {
+            await logStartEvent(user, true);
+            return ctx.reply("⚠️ К этому профилю VIReYou уже привязан другой Telegram-аккаунт. Для смены привязки обратитесь в поддержку.");
         }
-    });
 
-    let updatedUser;
-    if (placeholderUser) {
-        console.log(`[AUTH MERGE BOT] Merging placeholder ${placeholderUser.id} into ${user.id}`);
-        updatedUser = await prisma.$transaction(async (tx) => {
-            return await mergeUserAccounts(tx, user.id, placeholderUser.id);
+        const existingTgOwner = await prisma.user.findFirst({
+            where: { telegram_id: tgIdStr, id: { not: user.id } },
+            select: { id: true }
         });
-        ctx.state.user = updatedUser;
-        ctx.state.lang = (updatedUser as any).language || 'ru';
-    } else {
+        if (existingTgOwner) {
+            await logStartEvent(user, true);
+            return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Автоматическое объединение отключено в целях безопасности — напишите в поддержку.");
+        }
+
         const autoTz = detectTimezoneFromLang(ctx.from.language_code);
-        const updateData: any = { telegram_id: tgIdStr };
+        const updateData: any = {
+            telegram_id: tgIdStr,
+            telegram_username: ctx.from.username || null
+        };
         if (!(user as any).timezone || (user as any).timezone === 'Europe/Moscow') {
             updateData.timezone = autoTz;
         }
 
-        updatedUser = await prisma.user.update({
-            where: { email },
-            data: updateData,
+        const updatedUser = await prisma.user.update({
+            where: { id: user.id },
+            data: updateData
         });
 
-        ctx.state.user = updatedUser;
-        ctx.state.lang = (updatedUser as any).language || 'ru';
-    }
-    ctx.reply(t(ctx.state.lang, 'Auth.linkSuccess'));
-    
-    await joinSquadIfNeeded(updatedUser);
+        await logStartEvent(updatedUser, true);
 
-    if (!(updatedUser as any).language) {
-      return sendLanguagePrompt(ctx);
+        ctx.state.user = updatedUser;
+        ctx.state.lang = updatedUser.language || 'ru';
+        await ctx.reply("✅ Telegram успешно привязан! Добро пожаловать.");
+        await joinSquadIfNeeded(updatedUser);
+        return sendWelcomeMenu(ctx, updatedUser);
+    } catch (e: any) {
+        if (e?.code === 'P2002' || (e?.message && e.message.includes('P2002'))) {
+            return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Обратитесь в поддержку.");
+        }
+        console.error("One-time Telegram link error:", e);
+        return ctx.reply("❌ Произошла ошибка при привязке. Пожалуйста, обратитесь в поддержку.");
     }
-    sendWelcomeMenu(ctx, updatedUser);
-  } catch (error) {
-    console.error("Start command error:", error);
-    ctx.reply(t(ctx.state.lang, 'Auth.linkError'));
   }
+
+  // 5. Legacy raw link_<uuid> и base64-email отключены (DEV-001 п. 4: нельзя привязывать аккаунт по одному UUID/email)
+  if (linkUserId || email) {
+      await logStartEvent(null, false);
+      return ctx.reply("⚠️ Устаревшая ссылка привязки отключена в целях безопасности. Пожалуйста, обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз для получения одноразовой ссылки.");
+  }
+
+  // Fallback
+  await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
+  return ctx.reply(t(ctx.state.lang, 'Auth.userNotFound'));
 });
 
 bot.command('menu', async (ctx: any) => {

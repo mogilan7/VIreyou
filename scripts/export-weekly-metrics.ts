@@ -14,7 +14,7 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
-import { INTERNAL_USER_IDS } from '../src/config/internal-traffic';
+import { HISTORICAL_TEST_SOURCES, INTERNAL_USER_IDS } from '../src/config/internal-traffic';
 
 const prisma = new PrismaClient();
 
@@ -155,6 +155,14 @@ interface ChannelBreakdownRow {
     checkout_clicks: number;
 }
 
+interface TrafficClassRow {
+    utm_source: string;
+    traffic_class: string;
+    visits: number;
+    unique_sessions: number;
+    in_app_browser_visits: number;
+}
+
 export interface ExportWeeklyOptions {
     testOutputPath?: string;
 }
@@ -189,7 +197,11 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
     try {
         topCampaigns = await prisma.$queryRaw<CampaignRow[]>`
             WITH internal_ids AS (
-                SELECT id::text AS id FROM "User" WHERE role = 'admin' OR email LIKE 'dev001_test_%'
+                SELECT id::text AS id FROM "User"
+                WHERE role = 'admin'
+                   OR email LIKE 'dev001_test_%'
+                   OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                   OR start_param = ANY(${HISTORICAL_TEST_SOURCES}::text[])
                 UNION
                 SELECT unnest(${INTERNAL_USER_IDS}::text[])
             ),
@@ -200,6 +212,8 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
                     meta->>'is_internal' = 'true'
                     OR meta->>'is_test' = 'true'
                     OR meta->>'payload_kind' = 'internal_test'
+                    OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                    OR meta->>'payload' = ANY(${HISTORICAL_TEST_SOURCES}::text[])
                     OR session_id LIKE 'test_%'
                     OR user_id IN (SELECT id FROM internal_ids)
                   )
@@ -211,6 +225,8 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
                   AND ae.meta->>'is_internal' IS DISTINCT FROM 'true'
                   AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
                   AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+                  AND (ae.utm_source IS NULL OR NOT (ae.utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
+                  AND (ae.meta->>'payload' IS NULL OR NOT ((ae.meta->>'payload') = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
                   AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
                   AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
                   AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
@@ -239,7 +255,11 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
     try {
         channelBreakdown = await prisma.$queryRaw<ChannelBreakdownRow[]>`
             WITH internal_ids AS (
-                SELECT id::text AS id FROM "User" WHERE role = 'admin' OR email LIKE 'dev001_test_%'
+                SELECT id::text AS id FROM "User"
+                WHERE role = 'admin'
+                   OR email LIKE 'dev001_test_%'
+                   OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                   OR start_param = ANY(${HISTORICAL_TEST_SOURCES}::text[])
                 UNION
                 SELECT unnest(${INTERNAL_USER_IDS}::text[])
             ),
@@ -250,6 +270,8 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
                     meta->>'is_internal' = 'true'
                     OR meta->>'is_test' = 'true'
                     OR meta->>'payload_kind' = 'internal_test'
+                    OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                    OR meta->>'payload' = ANY(${HISTORICAL_TEST_SOURCES}::text[])
                     OR session_id LIKE 'test_%'
                     OR user_id IN (SELECT id FROM internal_ids)
                   )
@@ -261,6 +283,8 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
                   AND ae.meta->>'is_internal' IS DISTINCT FROM 'true'
                   AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
                   AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+                  AND (ae.utm_source IS NULL OR NOT (ae.utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
+                  AND (ae.meta->>'payload' IS NULL OR NOT ((ae.meta->>'payload') = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
                   AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
                   AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
                   AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
@@ -289,6 +313,62 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
         `;
     } catch (e) {
         console.warn('[METRICS EXPORT] Warning: Failed to query channel breakdown:', e);
+    }
+
+    // 2a-bis. Non-destructive traffic_class breakdown for portal_visit (DEV-001 p. 6: human / suspected_bot / confirmed_bot / unclassified)
+    let trafficClassBreakdown: TrafficClassRow[] = [];
+    try {
+        trafficClassBreakdown = await prisma.$queryRaw<TrafficClassRow[]>`
+            WITH internal_ids AS (
+                SELECT id::text AS id FROM "User"
+                WHERE role = 'admin'
+                   OR email LIKE 'dev001_test_%'
+                   OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                   OR start_param = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                UNION
+                SELECT unnest(${INTERNAL_USER_IDS}::text[])
+            ),
+            internal_sessions AS (
+                SELECT DISTINCT session_id FROM "AnalyticsEvent"
+                WHERE session_id IS NOT NULL
+                  AND (
+                    meta->>'is_internal' = 'true'
+                    OR meta->>'is_test' = 'true'
+                    OR meta->>'payload_kind' = 'internal_test'
+                    OR utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                    OR meta->>'payload' = ANY(${HISTORICAL_TEST_SOURCES}::text[])
+                    OR session_id LIKE 'test_%'
+                    OR user_id IN (SELECT id FROM internal_ids)
+                  )
+            ),
+            clean_visits AS (
+                SELECT ae.*
+                FROM "AnalyticsEvent" ae
+                WHERE ae.event = 'portal_visit'
+                  AND ae.created_at >= ${lastStartTs} AND ae.created_at < ${lastEndTs}
+                  AND ae.meta->>'is_internal' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+                  AND (ae.utm_source IS NULL OR NOT (ae.utm_source = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
+                  AND (ae.meta->>'payload' IS NULL OR NOT ((ae.meta->>'payload') = ANY(${HISTORICAL_TEST_SOURCES}::text[])))
+                  AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
+                  AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
+                  AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
+            )
+            SELECT
+                COALESCE(NULLIF(utm_source, ''), '(direct/none)') AS utm_source,
+                COALESCE(NULLIF(meta->>'traffic_class', ''), 'unclassified') AS traffic_class,
+                count(*)::int AS visits,
+                count(DISTINCT COALESCE(user_id, session_id))::int AS unique_sessions,
+                count(*) FILTER (WHERE (meta->>'is_in_app_browser') = 'true')::int AS in_app_browser_visits
+            FROM clean_visits
+            GROUP BY utm_source, COALESCE(NULLIF(meta->>'traffic_class', ''), 'unclassified')
+            ORDER BY
+                CASE WHEN utm_source = 'instagram' THEN 0 ELSE 1 END,
+                visits DESC;
+        `;
+    } catch (e) {
+        console.warn('[METRICS EXPORT] Warning: Failed to query traffic_class breakdown:', e);
     }
 
     // Гарантируем присутствие строк Instagram bio / profile (portal и telegram_bot) независимо от попадания в ТОП-5
@@ -1027,6 +1107,40 @@ async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
             row.paywall_views,
             row.checkout_clicks
         ].map(escapeCsv).join(';'));
+    }
+
+    // Spacer + Section 4: Non-destructive Traffic Classification (Meta scanners / crawlers / human)
+    csvLines.push('');
+    csvLines.push(['=== КЛАССИФИКАЦИЯ ТРАФИКА ПОРТАЛА (PORTAL_VISIT, НЕРАЗРУШАЮЩАЯ) ЗА 7 ДНЕЙ ==='].map(escapeCsv).join(';'));
+    csvLines.push([
+        'Источник (utm_source)',
+        'Класс трафика (traffic_class)',
+        'Визиты portal_visit',
+        'Уникальные сессии',
+        'В т.ч. In-App Browser',
+        'Примечание'
+    ].map(escapeCsv).join(';'));
+
+    if (trafficClassBreakdown.length > 0) {
+        for (const t of trafficClassBreakdown) {
+            const note = t.traffic_class === 'confirmed_bot'
+                ? 'Подтверждённый бот/сканер (UA/webdriver); не удалён из БД, показан отдельно'
+                : t.traffic_class === 'suspected_bot'
+                    ? 'Подозрительный трафик (>=2 независимых сигнала); НЕ исключается автоматически из воронки'
+                    : t.traffic_class === 'human'
+                        ? 'Обычный трафик (в т.ч. мобильный In-App Browser при отсутствии сигналов бота)'
+                        : 'События до включения классификатора DEV-001';
+            csvLines.push([
+                t.utm_source,
+                t.traffic_class,
+                t.visits,
+                t.unique_sessions,
+                t.in_app_browser_visits,
+                note
+            ].map(escapeCsv).join(';'));
+        }
+    } else {
+        csvLines.push(['(нет событий portal_visit за 7 дней)', '-', 0, 0, 0, 'Ожидаются новые визиты'].map(escapeCsv).join(';'));
     }
 
     const csvContent = '\uFEFF' + csvLines.join('\r\n');

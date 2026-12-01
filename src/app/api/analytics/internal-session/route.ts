@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/auth/guards';
 import {
-    getInternalActivationToken,
+    createTimedActivationToken,
     createSignedInternalCookieValue,
 } from '@/lib/analytics/internal-auth';
 
 /**
- * Admin-only endpoint для безопасной активации режима внутреннего/тестового трафика.
- *
- * 1. Сразу выставляет подписанную HttpOnly cookie `vireyou_internal` в текущем браузере админа.
- * 2. Возвращает одноразовую/секретную ссылку активации `https://vireyou.com/ru?internal=<token>`,
- *    которую админ может открыть во встроенном браузере Instagram (через DM самому себе),
- *    чтобы пометить анонимный трафик IAB до перехода по опубликованной ссылке в профиле.
+ * Admin-only endpoint для безопасной выдачи ссылки активации тестовой сессии (TTL = 2 часа).
+ * - Сразу выставляет подписанную HttpOnly cookie `vireyou_internal` (TTL 7 дней) в текущем браузере админа.
+ * - Возвращает `activationUrlForMobileIAB` с ограниченным сроком действия (устойчив к предпросмотру
+ *   сканером Meta в Instagram Direct; после клика немедленно убирает токен из URL через 303 redirect).
  */
 export async function GET(req: NextRequest) {
     try {
@@ -19,32 +17,47 @@ export async function GET(req: NextRequest) {
     } catch (err: any) {
         const msg = err?.message || 'Forbidden';
         const status = msg.startsWith('Unauthorized') ? 401 : 403;
-        return NextResponse.json({ error: msg }, { status });
-    }
-
-    const token = await getInternalActivationToken();
-    const signedCookie = await createSignedInternalCookieValue();
-
-    if (!token || !signedCookie) {
         return NextResponse.json(
-            { error: 'Server signing secret is not configured' },
-            { status: 500 }
+            { error: msg },
+            { status, headers: { 'Cache-Control': 'no-store' } }
         );
     }
 
-    const origin = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin;
-    const activationUrl = `${origin.replace(/\/$/, '')}/ru?internal=${token}`;
-    const deactivateUrl = `${origin.replace(/\/$/, '')}/ru?internal=0`;
+    const activation = await createTimedActivationToken();
+    const signedCookie = await createSignedInternalCookieValue();
 
-    const res = NextResponse.json({
-        status: 'internal_mode_enabled_for_current_browser',
-        activationUrlForMobileIAB: activationUrl,
-        deactivateUrl,
-        note: 'Отправьте activationUrlForMobileIAB себе в Instagram Direct и откройте внутри приложения Instagram ПЕРЕД переходом по опубликованной ссылке в шапке профиля.'
-    });
+    if (!activation || !signedCookie) {
+        return NextResponse.json(
+            { error: 'Server signing secret is not configured' },
+            { status: 500, headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
 
-    res.cookies.set('vireyou_internal', signedCookie, {
-        maxAge: 365 * 24 * 60 * 60,
+    const origin = (process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin).replace(/\/$/, '');
+    const activationUrl = `${origin}/api/analytics/internal-activate?t=${activation.token}`;
+    const statusUrl = `${origin}/api/analytics/internal-status`;
+    const deactivateUrl = `${origin}/api/analytics/internal-deactivate`;
+
+    const res = NextResponse.json(
+        {
+            status: 'internal_mode_enabled_for_current_browser',
+            cookieExpiresAtUtc: signedCookie.expiresAt.toISOString(),
+            activationTokenExpiresAtUtc: activation.expiresAt.toISOString(),
+            activationUrlForMobileIAB: activationUrl,
+            statusUrl,
+            deactivateUrl,
+            note: 'Отправьте activationUrlForMobileIAB себе в Instagram Direct и откройте внутри Instagram ПЕРЕД переходом по опубликованной ссылке профиля. Токен действует 2 часа и автоматически удаляется из URL после активации.'
+        },
+        {
+            headers: {
+                'Cache-Control': 'no-store, private',
+                'Referrer-Policy': 'no-referrer',
+            }
+        }
+    );
+
+    res.cookies.set('vireyou_internal', signedCookie.value, {
+        maxAge: signedCookie.maxAge,
         path: '/',
         sameSite: 'lax',
         httpOnly: true,

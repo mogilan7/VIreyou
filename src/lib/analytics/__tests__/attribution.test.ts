@@ -10,10 +10,13 @@ import {
     TELEGRAM_START_MAX_LENGTH,
 } from '../attribution';
 import {
-    getInternalActivationToken,
+    createTimedActivationToken,
     verifyInternalActivationToken,
     createSignedInternalCookieValue,
     verifySignedInternalCookie,
+    inspectSignedInternalCookie,
+    getServerTestHarnessToken,
+    verifyServerTestHarnessToken,
 } from '../internal-auth';
 import { classifyPortalTraffic } from '../bot-classifier';
 
@@ -176,7 +179,16 @@ describe('DEV-001 Centralized Attribution Module', () => {
             expect(testVal.utm_source).toBeNull();
         });
 
-        it('redacts sensitive payloads: link_<uuid>, raw email, base64 email, JWT/tokens', () => {
+        it('redacts sensitive payloads: lt_<token>, link_<uuid>, raw email, base64 email, JWT/tokens', () => {
+            const ltPayload = 'lt_0123456789abcdef0123456789abcdef';
+            const ltParsed = parseBotStartPayload(ltPayload);
+            expect(ltParsed.kind).toBe('link_token');
+            expect(ltParsed.isSensitive).toBe(true);
+            expect(ltParsed.safePayload).toBe('[redacted_link]');
+            expect(ltParsed.linkToken).toBe(ltPayload);
+            expect(ltParsed.utm_source).toBeNull();
+            expect(isSensitiveValue(ltPayload)).toBe(true);
+
             const link = parseBotStartPayload('link_2fe15dcd-a2ad-416e-a7e3-efa7a81750b1');
             expect(link.kind).toBe('link');
             expect(link.isSensitive).toBe(true);
@@ -214,24 +226,37 @@ describe('DEV-001 Centralized Attribution Module', () => {
         });
     });
 
-    describe('Signed internal traffic auth (Stage 1.6 security)', () => {
-        it('generates and verifies signed internal cookie and rejects unsigned value "1"', async () => {
-            const token = await getInternalActivationToken();
-            expect(token).toBeTruthy();
-            expect(await verifyInternalActivationToken(token)).toBe(true);
+    describe('Signed internal traffic auth v2 (DEV-001 p. 7 security)', () => {
+        it('generates and verifies timed activation token, rejects expired/forged tokens and unsigned "1"', async () => {
+            const timed = await createTimedActivationToken(120);
+            expect(timed?.token).toMatch(/^\d{10,12}\.[0-9a-f]{24}$/);
+            expect(await verifyInternalActivationToken(timed?.token)).toBe(true);
             expect(await verifyInternalActivationToken('1')).toBe(false);
             expect(await verifyInternalActivationToken('forged_token')).toBe(false);
 
-            const cookieVal = await createSignedInternalCookieValue();
-            expect(cookieVal).toMatch(/^v1\.[0-9a-f]{32}$/);
-            expect(await verifySignedInternalCookie(cookieVal)).toBe(true);
+            const expired = await createTimedActivationToken(-10);
+            expect(await verifyInternalActivationToken(expired?.token)).toBe(false);
+
+            const signedCookie = await createSignedInternalCookieValue(3600);
+            expect(signedCookie?.value).toMatch(/^v2\.\d{10,12}\.[0-9a-f]{32}$/);
+            expect(await verifySignedInternalCookie(signedCookie?.value)).toBe(true);
+            const inspected = await inspectSignedInternalCookie(signedCookie?.value);
+            expect(inspected.valid).toBe(true);
+            expect(inspected.expiresAt).toBeInstanceOf(Date);
+
+            const expiredCookie = await createSignedInternalCookieValue(-10);
+            expect(await verifySignedInternalCookie(expiredCookie?.value)).toBe(false);
             expect(await verifySignedInternalCookie('1')).toBe(false);
             expect(await verifySignedInternalCookie('v1.00000000000000000000000000000000')).toBe(false);
+
+            const harness = await getServerTestHarnessToken();
+            expect(await verifyServerTestHarnessToken(harness)).toBe(true);
+            expect(await verifyServerTestHarnessToken('wrong')).toBe(false);
         });
     });
 
-    describe('Non-destructive bot traffic classifier (Stage 5)', () => {
-        it('always classifies real Instagram IAB users as human', () => {
+    describe('Non-destructive bot traffic classifier (DEV-001 p. 6)', () => {
+        it('classifies real iPhone Instagram IAB user as human and sets is_in_app_browser=true', () => {
             const res = classifyPortalTraffic({
                 userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/22G100 Instagram 454.1.0.41.71 (iPhone17,3; iOS 18_6; ru_RU; IABMV/1) Safari/604.1',
                 referrer: 'https://l.instagram.com/',
@@ -239,6 +264,25 @@ describe('DEV-001 Centralized Attribution Module', () => {
                 webdriver: false,
             });
             expect(res.traffic_class).toBe('human');
+            expect(res.is_in_app_browser).toBe(true);
+        });
+
+        it('does NOT give unconditional immunity to Instagram IAB UA when webdriver=true or desktop spoofed', () => {
+            const webdriverIab = classifyPortalTraffic({
+                userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) Instagram 454.1.0',
+                referrer: 'https://l.instagram.com/',
+                utmSource: 'instagram',
+                webdriver: true,
+            });
+            expect(webdriverIab.traffic_class).toBe('confirmed_bot');
+
+            const desktopSpoofIab = classifyPortalTraffic({
+                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Instagram 330.0.0 Chrome/74.0.3729.131',
+                referrer: 'https://m.facebook.com/',
+                utmSource: 'instagram',
+            });
+            expect(desktopSpoofIab.traffic_class).toBe('suspected_bot');
+            expect(desktopSpoofIab.bot_signals).toContain('desktop_spoofed_instagram_ua');
         });
 
         it('does NOT classify m.facebook.com + normal Safari alone as bot', () => {

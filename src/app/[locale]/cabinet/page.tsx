@@ -3,6 +3,7 @@ import Sidebar from "@/components/dashboard/Sidebar";
 import DashboardViews from "@/components/dashboard/aeterna/DashboardViews";
 import { createClient } from '@/utils/supabase/server';
 import prisma from '@/lib/prisma';
+import { createOneTimeTelegramLinkUrl } from '@/lib/auth/telegramLinkToken';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -149,12 +150,21 @@ export default async function ClientDashboardPage() {
             }));
         }
 
+        let telegramLinkUrl: string | null = null;
+        if (dbUser && !dbUser.telegram_id) {
+            try {
+                telegramLinkUrl = await createOneTimeTelegramLinkUrl(dbUser.id);
+            } catch (linkErr) {
+                console.error('Failed to generate one-time Telegram link URL:', linkErr);
+            }
+        }
+
         return (
             <div className="min-h-screen font-sans flex transition-colors duration-300">
                 <Sidebar role="client" profileName={profile.full_name} />
 
                 <main className="flex-1 w-full lg:ml-64 p-4 md:p-8 overflow-x-hidden pt-24 lg:pt-8">
-                    {dbUser && !dbUser.telegram_id && (
+                    {dbUser && !dbUser.telegram_id && telegramLinkUrl && (
                         <div className="mb-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between shadow-sm">
                             <div className="flex items-center mb-4 sm:mb-0">
                                 <div className="bg-blue-100 p-2 rounded-full mr-4 text-blue-600">
@@ -168,7 +178,7 @@ export default async function ClientDashboardPage() {
                                 </div>
                             </div>
                             <a 
-                                href={`https://t.me/vireyou_bot?start=link_${dbUser.id}`} 
+                                href={telegramLinkUrl} 
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="whitespace-nowrap px-4 py-2 bg-[#0088cc] hover:bg-[#0077b5] text-white text-sm font-semibold rounded-lg transition-colors"

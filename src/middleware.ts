@@ -25,21 +25,42 @@ export async function middleware(request: NextRequest) {
     try {
         const searchParams = request.nextUrl.searchParams;
 
-        // Check signed internal team activation query parameter (?internal=<secret_token>)
-        // Arbitrary ?internal=1 is rejected so external users cannot self-exclude from analytics.
+        // Check signed internal team activation query parameter (?internal=<exp>.<sig>)
+        // Immediately strips `internal` from URL via 307 redirect with Referrer-Policy: no-referrer
+        // so the token NEVER remains in address bar, referrer, browser history, or analytics.
         const internalParam = searchParams.get('internal');
         if (internalParam === '0') {
-            response.cookies.delete('vireyou_internal');
+            const cleanUrl = request.nextUrl.clone();
+            cleanUrl.searchParams.delete('internal');
+            const redirectRes = NextResponse.redirect(cleanUrl, {
+                status: 307,
+                headers: {
+                    'Cache-Control': 'no-store, private',
+                    'Referrer-Policy': 'no-referrer',
+                },
+            });
+            redirectRes.cookies.delete('vireyou_internal');
+            return redirectRes;
         } else if (internalParam && await verifyInternalActivationToken(internalParam)) {
-            const signedVal = await createSignedInternalCookieValue();
-            if (signedVal) {
-                response.cookies.set('vireyou_internal', signedVal, {
-                    maxAge: 365 * 24 * 60 * 60, // 365 days
+            const signedCookie = await createSignedInternalCookieValue();
+            if (signedCookie) {
+                const cleanUrl = request.nextUrl.clone();
+                cleanUrl.searchParams.delete('internal');
+                const redirectRes = NextResponse.redirect(cleanUrl, {
+                    status: 307,
+                    headers: {
+                        'Cache-Control': 'no-store, private',
+                        'Referrer-Policy': 'no-referrer',
+                    },
+                });
+                redirectRes.cookies.set('vireyou_internal', signedCookie.value, {
+                    maxAge: signedCookie.maxAge,
                     path: '/',
                     sameSite: 'lax',
                     httpOnly: true,
                     secure: process.env.NODE_ENV === 'production',
                 });
+                return redirectRes;
             }
         }
 

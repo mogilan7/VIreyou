@@ -18,6 +18,8 @@ import {
 import { talkToAssistant } from '@/app/actions/assistant-action';
 import { createClient } from '@/utils/supabase/client';
 import { saveTestResult } from '@/actions/save-test';
+import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
+import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 
 interface AssistantModalProps {
   isOpen: boolean;
@@ -447,12 +449,13 @@ export default function AssistantModal({ isOpen, onClose }: AssistantModalProps)
                               <p className="text-xs text-white/80 max-w-xs">Запустите мониторинг питания, сна и активности прямо сейчас.</p>
                           </div>
                           <a 
-                            href="https://t.me/SayAndSaveBot" 
+                            href={buildPortalToBotUrl('portal', getCurrentPortalUtm())} 
+                            onClick={() => trackEvent('bot_click', { location: 'assistant_modal' })}
                             target="_blank" 
                             rel="noopener noreferrer"
                             className="w-full px-6 py-4 bg-white text-brand-forest rounded-2xl font-bold shadow-lg hover:bg-slate-50 transition-all flex items-center justify-center gap-2 transform hover:scale-[1.02] active:scale-95"
                           >
-                            Запустить @SayAndSaveBot <ChevronRight className="w-4 h-4" />
+                            Запустить @vireyou_bot <ChevronRight className="w-4 h-4" />
                           </a>
                       </div>
                   </div>

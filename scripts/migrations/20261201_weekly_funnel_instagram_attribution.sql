@@ -27,7 +27,11 @@ WITH periods AS (
         (now() - '14 days'::interval) AS cohort_end
 ),
 internal_ids AS (
-    SELECT id::text AS id FROM "User" WHERE role = 'admin' OR email LIKE 'dev001_test_%'
+    SELECT id::text AS id FROM "User"
+    WHERE role = 'admin'
+       OR email LIKE 'dev001_test_%'
+       OR utm_source IN ('test_val', 'test_check')
+       OR start_param IN ('test_val', 'test_check')
     UNION
     SELECT unnest(ARRAY[
         'dc39e0c0-8016-4ca6-8a80-17e1950b6b6a', -- Андрей (admin)
@@ -41,6 +45,8 @@ internal_sessions AS (
         meta->>'is_internal' = 'true'
         OR meta->>'is_test' = 'true'
         OR meta->>'payload_kind' = 'internal_test'
+        OR utm_source IN ('test_val', 'test_check')
+        OR meta->>'payload' IN ('test_val', 'test_check')
         OR session_id LIKE 'test_%'
         OR user_id IN (SELECT id FROM internal_ids)
       )
@@ -51,6 +57,8 @@ clean_events AS (
     WHERE ae.meta->>'is_internal' IS DISTINCT FROM 'true'
       AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
       AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+      AND (ae.utm_source IS NULL OR ae.utm_source NOT IN ('test_val', 'test_check'))
+      AND (ae.meta->>'payload' IS NULL OR ae.meta->>'payload' NOT IN ('test_val', 'test_check'))
       AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
       AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
       AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
