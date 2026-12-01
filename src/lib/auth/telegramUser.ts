@@ -47,7 +47,9 @@ export async function findOrCreateTelegramUser(
         source?: string;
         referrer_id?: string | null;
         utm_source?: string | null;
+        utm_medium?: string | null;
         utm_campaign?: string | null;
+        utm_content?: string | null;
         start_param?: string | null;
     } = {}
 ) {
@@ -136,7 +138,9 @@ export async function findOrCreateTelegramUser(
                     subscription_expires_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days free trial
                     start_param: opts.start_param || null,
                     utm_source: opts.utm_source || null,
-                    utm_campaign: opts.utm_campaign || null
+                    utm_medium: opts.utm_medium || null,
+                    utm_campaign: opts.utm_campaign || null,
+                    utm_content: opts.utm_content || null
                 }
             });
 
@@ -149,11 +153,11 @@ export async function findOrCreateTelegramUser(
                         session_id: `tg_${tgIdStr}`,
                         source: source,
                         utm_source: opts.utm_source || null,
+                        utm_medium: opts.utm_medium || null,
                         utm_campaign: opts.utm_campaign || null,
+                        utm_content: opts.utm_content || null,
                         meta: {
                             tg_id: tgIdStr,
-                            username: tgUser.username || null,
-                            first_name: tgUser.first_name || null,
                             language_code: tgUser.language_code || null,
                             source: source
                         }

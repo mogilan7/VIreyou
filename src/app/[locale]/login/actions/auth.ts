@@ -1,8 +1,10 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { cookies } from 'next/headers'
 import { redirect } from '@/i18n/routing'
 import { createClient } from '@/utils/supabase/server'
+import { normalizePortalUtm } from '@/lib/analytics/attribution'
 import fs from 'fs';
 
 const logPath = '/tmp/api-debug.log';
@@ -40,12 +42,32 @@ export async function signup(formData: FormData) {
         password: formData.get('password') as string,
     }
 
+    // Preserve portal UTM attribution inside Supabase auth user_metadata so it survives
+    // cross-browser email confirmation (e.g. Instagram IAB -> Mail app -> Safari).
+    let signupUtmMeta: Record<string, string> = {};
+    try {
+        const cookieStore = await cookies();
+        const utm = normalizePortalUtm({
+            utm_source: cookieStore.get('vireyou_utm_source')?.value || null,
+            utm_medium: cookieStore.get('vireyou_utm_medium')?.value || null,
+            utm_campaign: cookieStore.get('vireyou_utm_campaign')?.value || null,
+            utm_content: cookieStore.get('vireyou_utm_content')?.value || null,
+        });
+        if (utm.utm_source) signupUtmMeta.utm_source = utm.utm_source;
+        if (utm.utm_medium) signupUtmMeta.utm_medium = utm.utm_medium;
+        if (utm.utm_campaign) signupUtmMeta.utm_campaign = utm.utm_campaign;
+        if (utm.utm_content) signupUtmMeta.utm_content = utm.utm_content;
+    } catch {
+        // ignore cookie errors
+    }
+
     log(`Attempt for email: ${data.email}`);
     const { error } = await supabase.auth.signUp({
         email: data.email,
         password: data.password,
         options: {
             emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback`,
+            ...(Object.keys(signupUtmMeta).length > 0 ? { data: signupUtmMeta } : {}),
         }
     })
 

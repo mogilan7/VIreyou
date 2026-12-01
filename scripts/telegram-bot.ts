@@ -226,14 +226,25 @@ async function setupBotCommands() {
         console.warn("[BOT] Failed to setMyCommands:", e?.message || e);
     }
 }
+import { parseBotStartPayload } from "../src/lib/analytics/attribution";
+import { isInternalUserId } from "../src/config/internal-traffic";
+
 async function logBotEvent(event: string, opts: {
     userId?: string | null;
     sessionId?: string | null;
     utmSource?: string | null;
+    utmMedium?: string | null;
     utmCampaign?: string | null;
+    utmContent?: string | null;
+    isInternal?: boolean;
     meta?: Record<string, any>;
 } = {}) {
     try {
+        const isInternal = Boolean(opts.isInternal || isInternalUserId(opts.userId) || opts.meta?.is_internal === true);
+        const eventMeta = {
+            ...(opts.meta || {}),
+            ...(isInternal ? { is_internal: true } : {}),
+        };
         await prisma.analyticsEvent.create({
             data: {
                 event,
@@ -241,8 +252,10 @@ async function logBotEvent(event: string, opts: {
                 session_id: opts.sessionId || (opts.userId ? `tg_${opts.userId}` : "tg_unknown"),
                 source: "telegram_bot",
                 utm_source: opts.utmSource || null,
+                utm_medium: opts.utmMedium || null,
                 utm_campaign: opts.utmCampaign || null,
-                meta: opts.meta || {}
+                utm_content: opts.utmContent || null,
+                meta: eventMeta
             }
         });
     } catch (e) {
@@ -772,6 +785,8 @@ bot.command('start', async (ctx: any) => {
   const args = ctx.message.text.split(' ');
   const payload = args[1] || null;
   const tgId = ctx.from?.id ? ctx.from.id.toString() : null;
+  const parsed = parseBotStartPayload(payload);
+  const botSessionId = tgId ? `tg_${tgId}` : "tg_unknown";
 
   // Set chat menu button to clean cabinet WebApp URL
   try {
@@ -785,22 +800,38 @@ bot.command('start', async (ctx: any) => {
       console.warn("[BOT] Failed to setChatMenuButton in /start:", menuErr);
   }
 
-  // Track bot_start event
-  await logBotEvent('bot_start', {
-      userId: ctx.state?.user?.id || null,
-      sessionId: tgId ? `tg_${tgId}` : "tg_unknown",
-      utmSource: payload?.startsWith("yt_") ? "youtube" : (payload?.startsWith("web_") ? "web" : (payload || null)),
-      utmCampaign: payload || null,
-      meta: {
-          payload,
-          tg_id: tgId,
-          username: ctx.from?.username || null,
-          first_name: ctx.from?.first_name || null
-      }
-  });
+  // Хелпер логирования bot_start с безопасными метаданными и признаком повторного запуска
+  const logStartEvent = async (resolvedUser: any | null, isReturningUser: boolean) => {
+      const isInternal = Boolean(
+          parsed.isInternalTest ||
+          resolvedUser?.role === 'admin' ||
+          isInternalUserId(resolvedUser?.id)
+      );
+      await logBotEvent('bot_start', {
+          userId: resolvedUser?.id || null,
+          sessionId: botSessionId,
+          utmSource: parsed.utm_source,
+          utmMedium: parsed.utm_medium,
+          utmCampaign: parsed.utm_campaign,
+          utmContent: parsed.utm_content,
+          isInternal,
+          meta: {
+              payload: parsed.safePayload,
+              payload_kind: parsed.kind,
+              is_returning_user: isReturningUser,
+              via_portal: parsed.viaPortal,
+              portal_entry: parsed.portalEntry,
+              ...(isReturningUser && resolvedUser?.utm_source
+                  ? { user_acquisition_source: resolvedUser.utm_source }
+                  : {}),
+              tg_id: tgId
+          }
+      });
+  };
 
   // 1. Специальная команда марафона
-  if (payload === 'marathon') {
+  if (parsed.kind === 'marathon') {
+      await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
       const user = ctx.state.user;
       const lang = ctx.state.lang || 'ru';
       if (!user) {
@@ -809,13 +840,10 @@ bot.command('start', async (ctx: any) => {
       return await handleMarathonJoinLogic(ctx, user, lang);
   }
 
-  let refId: string | null = null;
-  let squadId: string | null = null;
+  let refId: string | null = parsed.refId;
+  const squadId: string | null = parsed.squadId;
 
-  if (payload?.startsWith('ref_')) {
-      refId = payload.replace('ref_', '');
-  } else if (payload?.startsWith('sq_')) {
-      squadId = payload.replace('sq_', '');
+  if (squadId) {
       const squad = await prisma.squad.findUnique({ where: { id: squadId } });
       if (squad) refId = squad.creator_id;
   }
@@ -851,26 +879,12 @@ bot.command('start', async (ctx: any) => {
       }
   };
 
-  // 2. Проверяем, не является ли payload попыткой связать аккаунт (email или link_)
-  let email: string | null = null;
-  let linkUserId: string | null = null;
-  
-  if (payload && payload.startsWith('link_')) {
-      linkUserId = payload.replace('link_', '');
-  } else if (payload && !refId && !squadId && payload !== 'marathon' && !payload.startsWith('yt_') && !payload.startsWith('web_')) {
-      let candidate = payload;
-      try {
-          const decoded = Buffer.from(payload, 'base64').toString('utf8');
-          if (decoded.includes('@')) {
-              candidate = decoded;
-          }
-      } catch (e) {}
-      if (candidate.includes('@')) {
-          email = candidate;
-      }
-  }
+  // 2. Проверяем, не является ли payload служебной привязкой (link_ или legacy base64-email).
+  // Маркетинговые payload (ig_*, yt_*, web_*) строго исключены из email-распознавания в parseBotStartPayload.
+  const email: string | null = parsed.legacyEmail;
+  const linkUserId: string | null = parsed.linkUserId;
 
-  // 3. Telegram-First онбординг для ВСЕХ пользователей без email-связки
+  // 3. Telegram-First онбординг для ВСЕХ пользователей без email/link привязки
   if (!email && !linkUserId && tgId) {
       const autoEmail = `tg_${tgId}@vireyou.com`;
       let userRecord = await prisma.user.findFirst({
@@ -883,97 +897,116 @@ bot.command('start', async (ctx: any) => {
       });
 
       if (!userRecord) {
-          // Создаем Telegram-first пользователя
+          // Создаем Telegram-first пользователя с сохранением первоначального источника привлечения
           const userLang = detectTimezoneFromLang(ctx.from?.language_code) === 'Europe/Moscow' ? 'ru' : 'en';
           const userTz = detectTimezoneFromLang(ctx.from?.language_code);
-          const utmSrc = payload?.startsWith("yt_") ? "youtube" : (payload?.startsWith("web_") ? "web" : (payload || null));
-          const utmCamp = payload?.startsWith("web_") ? (payload.replace(/^web_protein_?/, "") || "protein") : (payload || null);
+          const safeStartParam = parsed.isSensitive ? null : (parsed.rawPayload || null);
 
-          userRecord = await prisma.user.create({
-              data: {
-                  id: crypto.randomUUID(),
-                  email: autoEmail,
-                  telegram_id: tgId,
-                  telegram_username: ctx.from?.username || null,
-                  role: 'client',
-                  full_name: ctx.from?.first_name || 'Спортсмен',
-                  language: userLang,
-                  timezone: userTz,
-                  referrer_id: (refId && refId !== tgId) ? refId : null,
-                  subscription_expires_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days free trial
-                  start_param: payload || null,
-                  utm_source: utmSrc,
-                  utm_campaign: utmCamp
-              }
-          });
-
-          // Событие bot_signup
-          await logBotEvent('bot_signup', {
-              userId: userRecord.id,
-              sessionId: `tg_${tgId}`,
-              utmSource: utmSrc,
-              utmCampaign: utmCamp,
-              meta: {
-                  tg_id: tgId,
-                  payload,
-                  username: ctx.from?.username || null,
-                  first_name: ctx.from?.first_name || null
-              }
-          });
-
-          ctx.state.user = userRecord;
-          ctx.state.lang = userRecord.language || 'ru';
-
-          await joinSquadIfNeeded(userRecord);
-
-          if (payload?.startsWith("web_protein")) {
-              let proteinTargetStr = "";
-              try {
-                  const latestProtein = await prisma.test_results.findFirst({
-                      where: { user_id: userRecord.id, test_type: "protein" },
-                      orderBy: { created_at: "desc" }
-                  });
-                  if (latestProtein?.raw_data) {
-                      const raw = latestProtein.raw_data as any;
-                      if (raw.gramsLow && raw.gramsHigh) {
-                          proteinTargetStr = ctx.state.lang === "en"
-                              ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
-                              : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
-                      }
-                  }
-              } catch (e) {}
-
-              const greeting = ctx.state.lang === "en"
-                  ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
-                  : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
-              return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
-          }
-
-          // Первое сообщение: короткое приветствие и сразу призыв отправить еду
-          const welcomeMsg = ctx.state.lang === 'en'
-              ? "👋 Hello! I am your longevity and nutrition assistant VIReYou.\n💬 Write or speak in your own words — food, water, sleep, activity. For example: «1 liter of water», «30 minute walk», «7 hours sleep».\n\nSend a photo of your plate or use voice to tell me what you ate — I will analyze almost 30 nutrients."
-              : "👋 Здравствуйте! Я ассистент VIReYou по питанию и долголетию.\n💬 Пишите или наговаривайте своими словами — еду, воду, сон, активность. Например: «литр воды», «30 минут прогулки», «сон 7 часов».\n\nПришлите фото тарелки или голосом расскажите, что было на обед или перекус — я разберу почти 30 нутриентов.";
-          return ctx.reply(welcomeMsg, getPersistentKeyboard(ctx.state.lang));
-      } else {
-          // Пользователь уже существует
-          let existingUser = userRecord;
-          existingUser = await handleUserReferral(existingUser, refId);
-          if (payload && !existingUser.start_param) {
-              existingUser = await prisma.user.update({
-                  where: { id: existingUser.id },
+          let createdNew = false;
+          try {
+              userRecord = await prisma.user.create({
                   data: {
-                      start_param: payload,
-                      ...(payload.startsWith("yt_") ? { utm_source: "youtube", utm_campaign: payload } : {}),
-                      ...(payload.startsWith("web_") ? { utm_source: "web", utm_campaign: (payload.replace(/^web_protein_?/, "") || "protein") } : {})
+                      id: crypto.randomUUID(),
+                      email: autoEmail,
+                      telegram_id: tgId,
+                      telegram_username: ctx.from?.username || null,
+                      role: 'client',
+                      full_name: ctx.from?.first_name || 'Спортсмен',
+                      language: userLang,
+                      timezone: userTz,
+                      referrer_id: (refId && refId !== tgId) ? refId : null,
+                      subscription_expires_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days free trial
+                      start_param: safeStartParam,
+                      utm_source: parsed.utm_source,
+                      utm_medium: parsed.utm_medium,
+                      utm_campaign: parsed.utm_campaign,
+                      utm_content: parsed.utm_content
                   }
               });
+              createdNew = true;
+          } catch (createErr: any) {
+              // Защита от двойного учёта регистрации при параллельном /start (P2002)
+              if (createErr?.code === 'P2002' || (createErr?.message && createErr.message.includes('P2002'))) {
+                  userRecord = await prisma.user.findFirst({
+                      where: { OR: [{ telegram_id: tgId }, { email: autoEmail }] }
+                  });
+              } else {
+                  throw createErr;
+              }
           }
+
+          if (createdNew && userRecord) {
+              await logStartEvent(userRecord, false);
+
+              // Событие bot_signup — строго один раз при создании профиля
+              await logBotEvent('bot_signup', {
+                  userId: userRecord.id,
+                  sessionId: botSessionId,
+                  utmSource: parsed.utm_source,
+                  utmMedium: parsed.utm_medium,
+                  utmCampaign: parsed.utm_campaign,
+                  utmContent: parsed.utm_content,
+                  isInternal: Boolean(parsed.isInternalTest || isInternalUserId(userRecord.id)),
+                  meta: {
+                      tg_id: tgId,
+                      payload: parsed.safePayload,
+                      payload_kind: parsed.kind,
+                      via_portal: parsed.viaPortal,
+                      portal_entry: parsed.portalEntry
+                  }
+              });
+
+              ctx.state.user = userRecord;
+              ctx.state.lang = userRecord.language || 'ru';
+
+              await joinSquadIfNeeded(userRecord);
+
+              if (payload?.startsWith("web_protein")) {
+                  let proteinTargetStr = "";
+                  try {
+                      const latestProtein = await prisma.test_results.findFirst({
+                          where: { user_id: userRecord.id, test_type: "protein" },
+                          orderBy: { created_at: "desc" }
+                      });
+                      if (latestProtein?.raw_data) {
+                          const raw = latestProtein.raw_data as any;
+                          if (raw.gramsLow && raw.gramsHigh) {
+                              proteinTargetStr = ctx.state.lang === "en"
+                                  ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
+                                  : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
+                          }
+                      }
+                  } catch (e) {}
+
+                  const greeting = ctx.state.lang === "en"
+                      ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
+                      : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
+                  return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
+              }
+
+              // Первое сообщение: короткое приветствие и сразу призыв отправить еду
+              const welcomeMsg = ctx.state.lang === 'en'
+                  ? "👋 Hello! I am your longevity and nutrition assistant VIReYou.\n💬 Write or speak in your own words — food, water, sleep, activity. For example: «1 liter of water», «30 minute walk», «7 hours sleep».\n\nSend a photo of your plate or use voice to tell me what you ate — I will analyze almost 30 nutrients."
+                  : "👋 Здравствуйте! Я ассистент VIReYou по питанию и долголетию.\n💬 Пишите или наговаривайте своими словами — еду, воду, сон, активность. Например: «литр воды», «30 минут прогулки», «сон 7 часов».\n\nПришлите фото тарелки или голосом расскажите, что было на обед или перекус — я разберу почти 30 нутриентов.";
+              return ctx.reply(welcomeMsg, getPersistentKeyboard(ctx.state.lang));
+          }
+      }
+
+      if (userRecord) {
+          // Пользователь уже существует:
+          // - НЕ перезаписываем исторический источник привлечения (start_param / utm_*)
+          // - НЕ логируем повторный bot_signup
+          // - Логируем bot_start с источником конкретного повторного запуска и is_returning_user = true
+          let existingUser = userRecord;
+          existingUser = await handleUserReferral(existingUser, refId);
           if (ctx.from?.username && existingUser.telegram_username !== ctx.from.username) {
               existingUser = await prisma.user.update({
                   where: { id: existingUser.id },
                   data: { telegram_username: ctx.from.username }
               });
           }
+
+          await logStartEvent(existingUser, true);
 
           ctx.state.user = existingUser;
           ctx.state.lang = existingUser.language || 'ru';
@@ -1006,11 +1039,12 @@ bot.command('start', async (ctx: any) => {
       }
   }
 
-  // Handle deep link from web platform
+  // Handle deep link from web platform (sensitive link_<uuid> redacted in logStartEvent)
   if (linkUserId) {
     try {
         const user = await prisma.user.findUnique({ where: { id: linkUserId } });
         if (!user) {
+            await logStartEvent(null, false);
             return ctx.reply("❌ Аккаунт не найден. Попробуйте еще раз с сайта.");
         }
         
@@ -1018,6 +1052,8 @@ bot.command('start', async (ctx: any) => {
             where: { id: user.id },
             data: { telegram_id: ctx.from.id.toString(), telegram_username: ctx.from.username || null }
         });
+
+        await logStartEvent(user, true);
         
         ctx.state.user = user;
         ctx.state.lang = user.language || 'ru';
@@ -1028,6 +1064,9 @@ bot.command('start', async (ctx: any) => {
         return ctx.reply("❌ Произошла ошибка при привязке. Пожалуйста, обратитесь в поддержку.");
     }
   }
+
+  // Legacy email link branch (email redacted in logStartEvent)
+  await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
 
   try {
     if (!email) {
@@ -3005,7 +3044,10 @@ bot.action('save_log_confirm', async (ctx: any) => {
                         userId: user.id,
                         sessionId: `tg_${user.telegram_id}`,
                         utmSource: user.utm_source,
+                        utmMedium: user.utm_medium,
                         utmCampaign: user.utm_campaign,
+                        utmContent: user.utm_content,
+                        isInternal: user.role === 'admin' || isInternalUserId(user.id),
                         meta: {
                             tg_id: user.telegram_id,
                             dish: cached.data?.dish || cached.description || null
@@ -5105,9 +5147,15 @@ async function sendStarsInvoice(ctx: any, plan: 'standard' | 'pro', targetUser?:
 
 async function showSubscriptionMenu(ctx: any) {
   const user = ctx.state?.user;
+  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
   logBotEvent('paywall_view', {
       userId: user?.id || null,
-      sessionId: user ? `tg_${user.id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : null),
+      sessionId: tgSessionId,
+      utmSource: user?.utm_source || null,
+      utmMedium: user?.utm_medium || null,
+      utmCampaign: user?.utm_campaign || null,
+      utmContent: user?.utm_content || null,
+      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
       meta: { location: 'telegram_subscription_menu' }
   });
   const lang = ctx.state?.lang || user?.language || 'ru';
@@ -5166,9 +5214,16 @@ bot.action('menu_buy_stars', async (ctx: any) => {
 
 bot.action('buy_stars_pro', async (ctx: any) => {
   await ctx.answerCbQuery().catch(() => {});
+  const user = ctx.state?.user;
+  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
   logBotEvent('checkout_click', {
-      userId: ctx.state?.user?.id || null,
-      sessionId: ctx.state?.user ? `tg_${ctx.state.user.id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : null),
+      userId: user?.id || null,
+      sessionId: tgSessionId,
+      utmSource: user?.utm_source || null,
+      utmMedium: user?.utm_medium || null,
+      utmCampaign: user?.utm_campaign || null,
+      utmContent: user?.utm_content || null,
+      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
       meta: { plan: 'pro', method: 'telegram_stars', amount: 450 }
   });
   return sendStarsInvoice(ctx, 'pro');
@@ -5176,9 +5231,16 @@ bot.action('buy_stars_pro', async (ctx: any) => {
 
 bot.action('buy_stars_standard', async (ctx: any) => {
   await ctx.answerCbQuery().catch(() => {});
+  const user = ctx.state?.user;
+  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
   logBotEvent('checkout_click', {
-      userId: ctx.state?.user?.id || null,
-      sessionId: ctx.state?.user ? `tg_${ctx.state.user.id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : null),
+      userId: user?.id || null,
+      sessionId: tgSessionId,
+      utmSource: user?.utm_source || null,
+      utmMedium: user?.utm_medium || null,
+      utmCampaign: user?.utm_campaign || null,
+      utmContent: user?.utm_content || null,
+      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
       meta: { plan: 'standard', method: 'telegram_stars', amount: 250 }
   });
   return sendStarsInvoice(ctx, 'standard');

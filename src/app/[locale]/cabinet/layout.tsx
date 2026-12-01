@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma';
 import React from 'react';
 import { cookies } from 'next/headers';
 import { TelegramAutoLinker } from '@/components/dashboard/TelegramAutoLinker';
+import { normalizePortalUtm } from '@/lib/analytics/attribution';
 
 export default async function CabinetLayout({
     children,
@@ -61,10 +62,18 @@ export default async function CabinetLayout({
             }
         }
 
-        const utm_source = cookieStore.get('vireyou_utm_source')?.value || null;
-        const utm_medium = cookieStore.get('vireyou_utm_medium')?.value || null;
-        const utm_campaign = cookieStore.get('vireyou_utm_campaign')?.value || null;
-        const utm_content = cookieStore.get('vireyou_utm_content')?.value || null;
+        const cookieUtm = normalizePortalUtm({
+            utm_source: cookieStore.get('vireyou_utm_source')?.value || null,
+            utm_medium: cookieStore.get('vireyou_utm_medium')?.value || null,
+            utm_campaign: cookieStore.get('vireyou_utm_campaign')?.value || null,
+            utm_content: cookieStore.get('vireyou_utm_content')?.value || null,
+        });
+        const utm = cookieUtm.utm_source ? cookieUtm : normalizePortalUtm({
+            utm_source: user.user_metadata?.utm_source || null,
+            utm_medium: user.user_metadata?.utm_medium || null,
+            utm_campaign: user.user_metadata?.utm_campaign || null,
+            utm_content: user.user_metadata?.utm_content || null,
+        });
 
         await prisma.user.create({
             data: {
@@ -75,10 +84,10 @@ export default async function CabinetLayout({
                 balance: 0,
                 language: locale,
                 referrer_id: referrerId,
-                utm_source,
-                utm_medium,
-                utm_campaign,
-                utm_content
+                utm_source: utm.utm_source,
+                utm_medium: utm.utm_medium,
+                utm_campaign: utm.utm_campaign,
+                utm_content: utm.utm_content
             }
         });
     } else if (dbUser) {

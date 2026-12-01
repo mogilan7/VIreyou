@@ -4,6 +4,8 @@ import React, { useState } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { updateUserPassword } from '../login/actions/auth';
 import { Lock, AlertCircle, CheckCircle, ShieldCheck, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
+import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 
 export default function UpdatePasswordPage() {
     const t = useTranslations('Auth');
@@ -102,7 +104,11 @@ export default function UpdatePasswordPage() {
                     
                     {successMsg && (
                         <div className="mt-8 text-center border-t border-brand-sage/20 pt-6">
-                            <a href="https://t.me/VIreyou_bot" className="text-sm text-brand-forest hover:text-brand-leaf font-medium border-b border-transparent hover:border-brand-leaf pb-0.5 transition-colors">
+                            <a
+                                href={buildPortalToBotUrl('portal', getCurrentPortalUtm())}
+                                onClick={() => trackEvent('bot_click', { location: 'update_password' })}
+                                className="text-sm text-brand-forest hover:text-brand-leaf font-medium border-b border-transparent hover:border-brand-leaf pb-0.5 transition-colors"
+                            >
                                 {locale === 'ru' ? 'Открыть Telegram-бот' : 'Open Telegram bot'}
                             </a>
                         </div>

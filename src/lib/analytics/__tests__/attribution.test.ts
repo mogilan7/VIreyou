@@ -1,0 +1,209 @@
+import { describe, it, expect } from 'vitest';
+import {
+    parseBotStartPayload,
+    buildPortalToBotStartParam,
+    buildPortalToBotUrl,
+    normalizePortalUtm,
+    extractUtmFromSearchParams,
+    hasIncomingUtmCampaign,
+    isSensitiveValue,
+    TELEGRAM_START_MAX_LENGTH,
+} from '../attribution';
+
+describe('DEV-001 Centralized Attribution Module', () => {
+    describe('Instagram canonical normalization (Portal & Bot)', () => {
+        it('normalizes published portal Instagram link to instagram / bio / profile', () => {
+            const url = new URL('https://vireyou.com/?utm_source=instagram&utm_medium=bio&utm_campaign=profile');
+            expect(hasIncomingUtmCampaign(url.searchParams)).toBe(true);
+            const utm = extractUtmFromSearchParams(url.searchParams);
+            expect(utm).toEqual({
+                utm_source: 'instagram',
+                utm_medium: 'bio',
+                utm_campaign: 'profile',
+                utm_content: null,
+            });
+        });
+
+        it('parses published Telegram link start=ig_bio to exact same instagram / bio / profile', () => {
+            const parsed = parseBotStartPayload('ig_bio');
+            expect(parsed.kind).toBe('marketing');
+            expect(parsed.isMarketing).toBe(true);
+            expect(parsed.isSensitive).toBe(false);
+            expect(parsed.viaPortal).toBe(false);
+            expect(parsed.rawPayload).toBe('ig_bio');
+            expect(parsed.safePayload).toBe('ig_bio');
+            expect(parsed.utm_source).toBe('instagram');
+            expect(parsed.utm_medium).toBe('bio');
+            expect(parsed.utm_campaign).toBe('profile');
+            expect(parsed.utm_content).toBeNull();
+        });
+
+        it('parses structured ig_* variants (reels, stories, post, shorts, custom)', () => {
+            const reels = parseBotStartPayload('ig_reels_mpk_lestnica');
+            expect(reels.utm_source).toBe('instagram');
+            expect(reels.utm_medium).toBe('reels');
+            expect(reels.utm_campaign).toBe('mpk_lestnica');
+
+            const stories = parseBotStartPayload('ig_stories_belok_40');
+            expect(stories.utm_source).toBe('instagram');
+            expect(stories.utm_medium).toBe('stories');
+            expect(stories.utm_campaign).toBe('belok_40');
+
+            const other = parseBotStartPayload('ig_highlight1');
+            expect(other.utm_source).toBe('instagram');
+            expect(other.utm_medium).toBe('social');
+            expect(other.utm_campaign).toBe('highlight1');
+        });
+    });
+
+    describe('Backwards compatibility (yt_*, legacy web_*, ref_*, sq_*, marathon)', () => {
+        it('preserves yt_* compatibility', () => {
+            const yt = parseBotStartPayload('yt_aging_steps_desc');
+            expect(yt.kind).toBe('marketing');
+            expect(yt.isMarketing).toBe(true);
+            expect(yt.utm_source).toBe('youtube');
+            expect(yt.utm_medium).toBeNull();
+            expect(yt.utm_campaign).toBe('yt_aging_steps_desc');
+        });
+
+        it('preserves legacy web_protein and web_protein_<campaign>', () => {
+            const bare = parseBotStartPayload('web_protein');
+            expect(bare.kind).toBe('portal_bridge');
+            expect(bare.viaPortal).toBe(true);
+            expect(bare.portalEntry).toBe('protein');
+            expect(bare.utm_source).toBe('web');
+            expect(bare.utm_medium).toBe('portal');
+            expect(bare.utm_campaign).toBe('protein');
+
+            const legacy = parseBotStartPayload('web_protein_belok_40');
+            expect(legacy.kind).toBe('portal_bridge');
+            expect(legacy.viaPortal).toBe(true);
+            expect(legacy.utm_source).toBe('web');
+            expect(legacy.utm_campaign).toBe('belok_40');
+        });
+
+        it('handles referral, squad, marathon without turning them into marketing utm_source', () => {
+            const ref = parseBotStartPayload('ref_user123');
+            expect(ref.kind).toBe('referral');
+            expect(ref.refId).toBe('user123');
+            expect(ref.utm_source).toBeNull();
+            expect(ref.isMarketing).toBe(false);
+
+            const sq = parseBotStartPayload('sq_squad99');
+            expect(sq.kind).toBe('squad');
+            expect(sq.squadId).toBe('squad99');
+            expect(sq.utm_source).toBeNull();
+
+            const mar = parseBotStartPayload('marathon');
+            expect(mar.kind).toBe('marathon');
+            expect(mar.utm_source).toBeNull();
+        });
+    });
+
+    describe('Portal -> Telegram deep link bridge (T10)', () => {
+        it('encodes and decodes Instagram bio/profile through protein calculator without replacing instagram with web', () => {
+            const param = buildPortalToBotStartParam('protein', {
+                utm_source: 'instagram',
+                utm_medium: 'bio',
+                utm_campaign: 'profile',
+            });
+            expect(param).toBe('web_protein--ig--bio--profile');
+            expect(param.startsWith('web_protein')).toBe(true);
+            expect(param.length).toBeLessThanOrEqual(TELEGRAM_START_MAX_LENGTH);
+            expect(param).toMatch(/^[A-Za-z0-9_-]+$/);
+
+            const parsed = parseBotStartPayload(param);
+            expect(parsed.kind).toBe('portal_bridge');
+            expect(parsed.viaPortal).toBe(true);
+            expect(parsed.portalEntry).toBe('protein');
+            expect(parsed.utm_source).toBe('instagram');
+            expect(parsed.utm_medium).toBe('bio');
+            expect(parsed.utm_campaign).toBe('profile');
+            expect(parsed.isMarketing).toBe(true);
+        });
+
+        it('enforces Telegram 64-char limit and allowed charset for very long/dirty campaigns', () => {
+            const param = buildPortalToBotStartParam('protein', {
+                utm_source: 'instagram',
+                utm_medium: 'reels',
+                utm_campaign: 'super_long_campaign_name_with_spaces and_symbols_1234567890_abcdefghijklmnopqrstuvwxyz',
+            });
+            expect(param.length).toBeLessThanOrEqual(64);
+            expect(param).toMatch(/^[A-Za-z0-9_-]+$/);
+
+            const parsed = parseBotStartPayload(param);
+            expect(parsed.utm_source).toBe('instagram');
+            expect(parsed.utm_medium).toBe('reels');
+            expect(parsed.viaPortal).toBe(true);
+        });
+
+        it('builds clean portal URL without UTM', () => {
+            expect(buildPortalToBotUrl('protein', null)).toBe('https://t.me/vireyou_bot?start=web_protein');
+            expect(buildPortalToBotUrl('portal', {})).toBe('https://t.me/vireyou_bot?start=web_portal');
+        });
+    });
+
+    describe('Unknown, empty, internal test & sensitive payload protection (T08, T09, T23)', () => {
+        it('handles empty payload', () => {
+            const empty = parseBotStartPayload(null);
+            expect(empty.kind).toBe('empty');
+            expect(empty.utm_source).toBeNull();
+        });
+
+        it('does NOT turn unknown or malformed payloads into utm_source', () => {
+            const unknown = parseBotStartPayload('random_unknown_123');
+            expect(unknown.kind).toBe('unknown');
+            expect(unknown.isMarketing).toBe(false);
+            expect(unknown.utm_source).toBeNull();
+            expect(unknown.utm_campaign).toBeNull();
+
+            const malformed = parseBotStartPayload('!!!@@@###');
+            expect(malformed.utm_source).toBeNull();
+        });
+
+        it('flags internal test payloads (test_val, qa_*, dev_*) as internal_test and non-marketing', () => {
+            const testVal = parseBotStartPayload('test_val');
+            expect(testVal.kind).toBe('internal_test');
+            expect(testVal.isInternalTest).toBe(true);
+            expect(testVal.isMarketing).toBe(false);
+            expect(testVal.utm_source).toBeNull();
+        });
+
+        it('redacts sensitive payloads: link_<uuid>, raw email, base64 email, JWT/tokens', () => {
+            const link = parseBotStartPayload('link_2fe15dcd-a2ad-416e-a7e3-efa7a81750b1');
+            expect(link.kind).toBe('link');
+            expect(link.isSensitive).toBe(true);
+            expect(link.safePayload).toBe('[redacted_link]');
+            expect(link.linkUserId).toBe('2fe15dcd-a2ad-416e-a7e3-efa7a81750b1');
+            expect(link.utm_source).toBeNull();
+
+            const b64Email = Buffer.from('secret.user@example.com').toString('base64');
+            const parsedB64 = parseBotStartPayload(b64Email);
+            expect(parsedB64.kind).toBe('email_legacy');
+            expect(parsedB64.isSensitive).toBe(true);
+            expect(parsedB64.safePayload).toBe('[redacted_email]');
+            expect(parsedB64.legacyEmail).toBe('secret.user@example.com');
+            expect(parsedB64.utm_source).toBeNull();
+
+            const jwt = parseBotStartPayload('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc');
+            expect(jwt.isSensitive).toBe(true);
+            expect(jwt.safePayload).toBe('[redacted_token]');
+            expect(jwt.utm_source).toBeNull();
+
+            expect(isSensitiveValue('user@example.com')).toBe(true);
+            expect(isSensitiveValue('token_abc123')).toBe(true);
+            expect(normalizePortalUtm({ utm_source: 'user@example.com', utm_campaign: 'token_secret' })).toEqual({
+                utm_source: null,
+                utm_medium: null,
+                utm_campaign: null,
+                utm_content: null,
+            });
+        });
+
+        it('does NOT misclassify ig_bio or yt_* as base64 email', () => {
+            const ig = parseBotStartPayload('ig_bio');
+            expect(ig.legacyEmail).toBeNull();
+            expect(ig.isSensitive).toBe(false);
+        });
+    });
+});

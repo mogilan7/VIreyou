@@ -1,5 +1,7 @@
 import { createClient } from '@/utils/supabase/server';
 import prisma from '@/lib/prisma';
+import { cookies } from 'next/headers';
+import { normalizePortalUtm } from '@/lib/analytics/attribution';
 
 /**
  * Ensures the caller has a valid Supabase Auth session and a corresponding User record in Prisma.
@@ -39,6 +41,34 @@ export async function requireUser() {
             throw new Error('Account conflict: linking required');
         }
 
+        // 4. Preserve portal UTM & referral attribution from cookies on auto-provisioning
+        let utm = { utm_source: null as string | null, utm_medium: null as string | null, utm_campaign: null as string | null, utm_content: null as string | null };
+        let referrerId: string | null = null;
+        try {
+            const cookieStore = await cookies();
+            utm = normalizePortalUtm({
+                utm_source: cookieStore.get('vireyou_utm_source')?.value || null,
+                utm_medium: cookieStore.get('vireyou_utm_medium')?.value || null,
+                utm_campaign: cookieStore.get('vireyou_utm_campaign')?.value || null,
+                utm_content: cookieStore.get('vireyou_utm_content')?.value || null,
+            });
+            const referralCode = cookieStore.get('referral_code')?.value;
+            if (referralCode && referralCode !== authUser.id) {
+                const referrer = await prisma.user.findUnique({ where: { id: referralCode } });
+                if (referrer) referrerId = referrer.id;
+            }
+        } catch {
+            // cookies() may be unavailable outside request context
+        }
+        if (!utm.utm_source && authUser.user_metadata) {
+            utm = normalizePortalUtm({
+                utm_source: authUser.user_metadata.utm_source || null,
+                utm_medium: authUser.user_metadata.utm_medium || null,
+                utm_campaign: authUser.user_metadata.utm_campaign || null,
+                utm_content: authUser.user_metadata.utm_content || null,
+            });
+        }
+
         dbUser = await prisma.user.create({
             data: {
                 id: authUser.id,
@@ -46,6 +76,11 @@ export async function requireUser() {
                 role: 'client',
                 full_name: authUser.user_metadata?.full_name || 'Пользователь',
                 balance: 0,
+                referrer_id: referrerId,
+                utm_source: utm.utm_source,
+                utm_medium: utm.utm_medium,
+                utm_campaign: utm.utm_campaign,
+                utm_content: utm.utm_content,
             }
         });
     }

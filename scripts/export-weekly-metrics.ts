@@ -14,6 +14,7 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
+import { INTERNAL_USER_IDS } from '../src/config/internal-traffic';
 
 const prisma = new PrismaClient();
 
@@ -106,19 +107,59 @@ interface FunnelRow {
     successful_payments_count_total?: number;
     successful_payments_sum: string | number;
     successful_payments_sum_total?: string | number;
+    // DEV-001: UTC period boundaries & Instagram attribution metrics
+    period_start_ts?: Date | string;
+    period_end_ts?: Date | string;
+    ig_portal_visits?: number;
+    ig_portal_unique_visitors?: number;
+    ig_portal_test_starts?: number;
+    ig_portal_test_completes?: number;
+    ig_portal_signups?: number;
+    ig_portal_bot_clicks?: number;
+    ig_portal_paywall_views?: number;
+    ig_portal_checkout_clicks?: number;
+    ig_bot_starts?: number;
+    ig_bot_new_users?: number;
+    ig_bot_repeat_starts?: number;
+    ig_bot_first_meal?: number;
+    ig_bot_paywall_views?: number;
+    ig_bot_checkout_clicks?: number;
 }
 
 interface CampaignRow {
     campaign: string;
     source: string;
+    medium: string;
     visits: number;
     test_starts: number;
     test_completes: number;
     bot_starts: number;
+    bot_signups: number;
     checkout_clicks: number;
 }
 
-async function exportWeeklyMetrics() {
+interface ChannelBreakdownRow {
+    utm_source: string;
+    utm_medium: string;
+    utm_campaign: string;
+    destination: string;
+    entries_count: number;
+    unique_actors: number;
+    test_starts: number;
+    test_completes: number;
+    signups: number;
+    repeat_bot_starts: number;
+    bot_clicks: number;
+    first_meals: number;
+    paywall_views: number;
+    checkout_clicks: number;
+}
+
+export interface ExportWeeklyOptions {
+    testOutputPath?: string;
+}
+
+async function exportWeeklyMetrics(options: ExportWeeklyOptions = {}) {
     console.log('[METRICS EXPORT] Starting weekly funnel export...');
 
     // 1. Query view weekly_funnel
@@ -133,31 +174,150 @@ async function exportWeeklyMetrics() {
     const last = rows.find(r => r.period === 'last_7_days') || rows[0];
     const prev = rows.find(r => r.period === 'previous_7_days') || rows[1];
 
-    const lastRange = `${formatDate(last.period_start)} — ${formatDate(last.period_end)}`;
-    const prevRange = `${formatDate(prev.period_start)} — ${formatDate(prev.period_end)}`;
+    const lastStartTs = last.period_start_ts ? new Date(last.period_start_ts) : new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const lastEndTs = last.period_end_ts ? new Date(last.period_end_ts) : new Date();
+    const prevStartTs = prev.period_start_ts ? new Date(prev.period_start_ts) : new Date(Date.now() - 14 * 24 * 3600 * 1000);
+    const prevEndTs = prev.period_end_ts ? new Date(prev.period_end_ts) : lastStartTs;
 
-    console.log(`[METRICS EXPORT] Loaded periods: Last (${lastRange}) vs Prev (${prevRange})`);
+    const lastRange = `${formatDate(last.period_start)} — ${formatDate(last.period_end)} UTC`;
+    const prevRange = `${formatDate(prev.period_start)} — ${formatDate(prev.period_end)} UTC`;
 
-    // 2. Query Top-5 campaigns from AnalyticsEvent
+    console.log(`[METRICS EXPORT] Loaded periods (UTC half-open [start, end)): Last (${lastStartTs.toISOString()} .. ${lastEndTs.toISOString()}) vs Prev (${prevStartTs.toISOString()} .. ${prevEndTs.toISOString()})`);
+
+    // 2. Query Top-5 campaigns from AnalyticsEvent (strictly excluding internal & test traffic, exact UTC boundaries)
     let topCampaigns: CampaignRow[] = [];
     try {
         topCampaigns = await prisma.$queryRaw<CampaignRow[]>`
-            SELECT 
+            WITH internal_ids AS (
+                SELECT id::text AS id FROM "User" WHERE role = 'admin' OR email LIKE 'dev001_test_%'
+                UNION
+                SELECT unnest(${INTERNAL_USER_IDS}::text[])
+            ),
+            internal_sessions AS (
+                SELECT DISTINCT session_id FROM "AnalyticsEvent"
+                WHERE session_id IS NOT NULL
+                  AND (
+                    meta->>'is_internal' = 'true'
+                    OR meta->>'is_test' = 'true'
+                    OR meta->>'payload_kind' = 'internal_test'
+                    OR session_id LIKE 'test_%'
+                    OR user_id IN (SELECT id FROM internal_ids)
+                  )
+            ),
+            clean_events AS (
+                SELECT ae.*
+                FROM "AnalyticsEvent" ae
+                WHERE ae.created_at >= ${lastStartTs} AND ae.created_at < ${lastEndTs}
+                  AND ae.meta->>'is_internal' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+                  AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
+                  AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
+                  AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
+            )
+            SELECT
                 COALESCE(NULLIF(utm_campaign, ''), '(не указана)') AS campaign,
                 COALESCE(NULLIF(utm_source, ''), '(не указан)') AS source,
+                COALESCE(NULLIF(utm_medium, ''), '(не указан)') AS medium,
                 count(*) FILTER (WHERE event = 'portal_visit')::int AS visits,
                 count(*) FILTER (WHERE event = 'test_start')::int AS test_starts,
                 count(*) FILTER (WHERE event = 'test_complete')::int AS test_completes,
                 count(*) FILTER (WHERE event = 'bot_start')::int AS bot_starts,
+                count(*) FILTER (WHERE event = 'bot_signup')::int AS bot_signups,
                 count(*) FILTER (WHERE event = 'checkout_click')::int AS checkout_clicks
-            FROM "AnalyticsEvent"
-            WHERE created_at >= now() - interval '7 days'
-            GROUP BY utm_campaign, utm_source
-            ORDER BY visits DESC, test_starts DESC
+            FROM clean_events
+            GROUP BY utm_campaign, utm_source, utm_medium
+            ORDER BY (count(*) FILTER (WHERE event = 'portal_visit') + count(*) FILTER (WHERE event = 'bot_start')) DESC, test_starts DESC
             LIMIT 5;
         `;
     } catch (e) {
         console.warn('[METRICS EXPORT] Warning: Failed to query top campaigns:', e);
+    }
+
+    // 2a. Query full channel breakdown by source / medium / campaign / destination (clean traffic only)
+    let channelBreakdown: ChannelBreakdownRow[] = [];
+    try {
+        channelBreakdown = await prisma.$queryRaw<ChannelBreakdownRow[]>`
+            WITH internal_ids AS (
+                SELECT id::text AS id FROM "User" WHERE role = 'admin' OR email LIKE 'dev001_test_%'
+                UNION
+                SELECT unnest(${INTERNAL_USER_IDS}::text[])
+            ),
+            internal_sessions AS (
+                SELECT DISTINCT session_id FROM "AnalyticsEvent"
+                WHERE session_id IS NOT NULL
+                  AND (
+                    meta->>'is_internal' = 'true'
+                    OR meta->>'is_test' = 'true'
+                    OR meta->>'payload_kind' = 'internal_test'
+                    OR session_id LIKE 'test_%'
+                    OR user_id IN (SELECT id FROM internal_ids)
+                  )
+            ),
+            clean_events AS (
+                SELECT ae.*
+                FROM "AnalyticsEvent" ae
+                WHERE ae.created_at >= ${lastStartTs} AND ae.created_at < ${lastEndTs}
+                  AND ae.meta->>'is_internal' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'is_test' IS DISTINCT FROM 'true'
+                  AND ae.meta->>'payload_kind' IS DISTINCT FROM 'internal_test'
+                  AND (ae.session_id IS NULL OR ae.session_id NOT LIKE 'test_%')
+                  AND (ae.user_id IS NULL OR ae.user_id NOT IN (SELECT id FROM internal_ids))
+                  AND (ae.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM internal_sessions s WHERE s.session_id = ae.session_id))
+            )
+            SELECT
+                COALESCE(NULLIF(utm_source, ''), '(direct/none)') AS utm_source,
+                COALESCE(NULLIF(utm_medium, ''), '(none)') AS utm_medium,
+                COALESCE(NULLIF(utm_campaign, ''), '(none)') AS utm_campaign,
+                COALESCE(NULLIF(source, ''), 'unknown') AS destination,
+                count(*) FILTER (WHERE event IN ('portal_visit', 'bot_start'))::int AS entries_count,
+                count(DISTINCT COALESCE(user_id, session_id)) FILTER (WHERE event IN ('portal_visit', 'bot_start'))::int AS unique_actors,
+                count(*) FILTER (WHERE event = 'test_start')::int AS test_starts,
+                count(*) FILTER (WHERE event = 'test_complete')::int AS test_completes,
+                count(*) FILTER (WHERE event IN ('portal_signup', 'bot_signup'))::int AS signups,
+                count(*) FILTER (WHERE event = 'bot_start' AND meta->>'is_returning_user' = 'true')::int AS repeat_bot_starts,
+                count(*) FILTER (WHERE event = 'bot_click')::int AS bot_clicks,
+                count(*) FILTER (WHERE event = 'first_meal_logged')::int AS first_meals,
+                count(*) FILTER (WHERE event = 'paywall_view')::int AS paywall_views,
+                count(*) FILTER (WHERE event = 'checkout_click')::int AS checkout_clicks
+            FROM clean_events
+            GROUP BY utm_source, utm_medium, utm_campaign, source
+            ORDER BY
+                CASE WHEN utm_source = 'instagram' AND utm_medium = 'bio' AND utm_campaign = 'profile' THEN 0 ELSE 1 END,
+                entries_count DESC,
+                test_starts DESC;
+        `;
+    } catch (e) {
+        console.warn('[METRICS EXPORT] Warning: Failed to query channel breakdown:', e);
+    }
+
+    // Гарантируем присутствие строк Instagram bio / profile (portal и telegram_bot) независимо от попадания в ТОП-5
+    const mandatoryInstagramRows: Array<{ destination: string }> = [
+        { destination: 'portal' },
+        { destination: 'telegram_bot' },
+    ];
+    for (const reqRow of mandatoryInstagramRows) {
+        const exists = channelBreakdown.some(
+            r => r.utm_source === 'instagram' && r.utm_medium === 'bio' && r.utm_campaign === 'profile' && r.destination === reqRow.destination
+        );
+        if (!exists) {
+            channelBreakdown.unshift({
+                utm_source: 'instagram',
+                utm_medium: 'bio',
+                utm_campaign: 'profile',
+                destination: reqRow.destination,
+                entries_count: 0,
+                unique_actors: 0,
+                test_starts: 0,
+                test_completes: 0,
+                signups: 0,
+                repeat_bot_starts: 0,
+                bot_clicks: 0,
+                first_meals: 0,
+                paywall_views: 0,
+                checkout_clicks: 0,
+            });
+        }
     }
 
     // 2b. Query protein metrics (fallback if weekly_funnel view not migrated yet)
@@ -579,6 +739,172 @@ async function exportWeeklyMetrics() {
             change: calcChange(Number(last.successful_payments_sum), Number(prev.successful_payments_sum)),
             status: 'Активно',
             note: 'Фактическая выручка за период'
+        },
+
+        // 6. Сквозная атрибуция Instagram — Портал (source = 'portal', utm_source = 'instagram')
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Визиты (portal_visit)',
+            last: Number(last.ig_portal_visits || 0),
+            prev: Number(prev.ig_portal_visits || 0),
+            change: calcChange(Number(last.ig_portal_visits || 0), Number(prev.ig_portal_visits || 0)),
+            status: 'Активно',
+            note: 'Все очищенные визиты портала с utm_source=instagram'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Уникальные посетители (session/user)',
+            last: Number(last.ig_portal_unique_visitors || 0),
+            prev: Number(prev.ig_portal_unique_visitors || 0),
+            change: calcChange(Number(last.ig_portal_unique_visitors || 0), Number(prev.ig_portal_unique_visitors || 0)),
+            status: 'Активно',
+            note: 'COUNT(DISTINCT COALESCE(user_id, session_id)) на портале; НЕ суммировать с ботом без дедупликации'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Старты тестов (test_start)',
+            last: Number(last.ig_portal_test_starts || 0),
+            prev: Number(prev.ig_portal_test_starts || 0),
+            change: calcChange(Number(last.ig_portal_test_starts || 0), Number(prev.ig_portal_test_starts || 0)),
+            status: 'Активно',
+            note: 'Знаменатель для конверсии в старт — ig_portal_visits'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Завершения тестов (test_complete)',
+            last: Number(last.ig_portal_test_completes || 0),
+            prev: Number(prev.ig_portal_test_completes || 0),
+            change: calcChange(Number(last.ig_portal_test_completes || 0), Number(prev.ig_portal_test_completes || 0)),
+            status: 'Активно',
+            note: 'Первый расчёт за визит (без test_recalculate)'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Конверсия старт → завершение (%)',
+            last: calcPct(Number(last.ig_portal_test_completes || 0), Number(last.ig_portal_test_starts || 0)),
+            prev: calcPct(Number(prev.ig_portal_test_completes || 0), Number(prev.ig_portal_test_starts || 0)),
+            change: '-',
+            status: 'Активно',
+            note: 'ig_portal_test_completes / ig_portal_test_starts'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Регистрации (portal_signup)',
+            last: Number(last.ig_portal_signups || 0),
+            prev: Number(prev.ig_portal_signups || 0),
+            change: calcChange(Number(last.ig_portal_signups || 0), Number(prev.ig_portal_signups || 0)),
+            status: 'Активно',
+            note: 'Подтверждённые регистрации по email на портале с utm_source=instagram'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Переходы в Telegram (bot_click)',
+            last: Number(last.ig_portal_bot_clicks || 0),
+            prev: Number(prev.ig_portal_bot_clicks || 0),
+            change: calcChange(Number(last.ig_portal_bot_clicks || 0), Number(prev.ig_portal_bot_clicks || 0)),
+            status: 'Активно',
+            note: 'Клики по ссылкам перехода из портала в бота (сохраняют utm_source=instagram)'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Конверсия визит → переход в Telegram (%)',
+            last: calcPct(Number(last.ig_portal_bot_clicks || 0), Number(last.ig_portal_visits || 0)),
+            prev: calcPct(Number(prev.ig_portal_bot_clicks || 0), Number(prev.ig_portal_visits || 0)),
+            change: '-',
+            status: 'Активно',
+            note: 'ig_portal_bot_clicks / ig_portal_visits'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Просмотры платных предложений (paywall_view)',
+            last: Number(last.ig_portal_paywall_views || 0),
+            prev: Number(prev.ig_portal_paywall_views || 0),
+            change: calcChange(Number(last.ig_portal_paywall_views || 0), Number(prev.ig_portal_paywall_views || 0)),
+            status: 'Активно',
+            note: 'Показы тарифов/пейвола на портале пользователям из Instagram'
+        },
+        {
+            category: '6. Instagram → Портал',
+            metric: 'Instagram Портал: Переходы к оплате (checkout_click)',
+            last: Number(last.ig_portal_checkout_clicks || 0),
+            prev: Number(prev.ig_portal_checkout_clicks || 0),
+            change: calcChange(Number(last.ig_portal_checkout_clicks || 0), Number(prev.ig_portal_checkout_clicks || 0)),
+            status: 'Активно',
+            note: 'Клики по кнопкам оплаты на портале с utm_source=instagram'
+        },
+
+        // 7. Сквозная атрибуция Instagram — Telegram (source = 'telegram_bot', utm_source = 'instagram')
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Запуски бота (bot_start)',
+            last: Number(last.ig_bot_starts || 0),
+            prev: Number(prev.ig_bot_starts || 0),
+            change: calcChange(Number(last.ig_bot_starts || 0), Number(prev.ig_bot_starts || 0)),
+            status: 'Активно',
+            note: 'Фактические команды /start в боте (НЕ равно кликам по ссылке в Instagram)'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Новые пользователи (bot_signup)',
+            last: Number(last.ig_bot_new_users || 0),
+            prev: Number(prev.ig_bot_new_users || 0),
+            change: calcChange(Number(last.ig_bot_new_users || 0), Number(prev.ig_bot_new_users || 0)),
+            status: 'Активно',
+            note: 'Уникальные первичные регистрации в боте с utm_source=instagram (вкл. ig_bio и portal->bot)'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Повторные запуски (/start существующими)',
+            last: Number(last.ig_bot_repeat_starts || 0),
+            prev: Number(prev.ig_bot_repeat_starts || 0),
+            change: calcChange(Number(last.ig_bot_repeat_starts || 0), Number(prev.ig_bot_repeat_starts || 0)),
+            status: 'Активно',
+            note: 'События bot_start с is_returning_user=true (источник привлечения User не перезаписан)'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Первое зарегистрированное питание (first_meal_logged)',
+            last: Number(last.ig_bot_first_meal || 0),
+            prev: Number(prev.ig_bot_first_meal || 0),
+            change: calcChange(Number(last.ig_bot_first_meal || 0), Number(prev.ig_bot_first_meal || 0)),
+            status: 'Активно',
+            note: 'Активация пользователей, привлечённых из Instagram'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Конверсия новый пользователь → первое питание (%)',
+            last: calcPct(Number(last.ig_bot_first_meal || 0), Number(last.ig_bot_new_users || 0)),
+            prev: calcPct(Number(prev.ig_bot_first_meal || 0), Number(prev.ig_bot_new_users || 0)),
+            change: '-',
+            status: 'Активно',
+            note: 'ig_bot_first_meal / ig_bot_new_users'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Просмотры платных предложений (paywall_view)',
+            last: Number(last.ig_bot_paywall_views || 0),
+            prev: Number(prev.ig_bot_paywall_views || 0),
+            change: calcChange(Number(last.ig_bot_paywall_views || 0), Number(prev.ig_bot_paywall_views || 0)),
+            status: 'Активно',
+            note: 'Просмотры меню тарифов в боте пользователями из Instagram'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Переходы к оплате (checkout_click)',
+            last: Number(last.ig_bot_checkout_clicks || 0),
+            prev: Number(prev.ig_bot_checkout_clicks || 0),
+            change: calcChange(Number(last.ig_bot_checkout_clicks || 0), Number(prev.ig_bot_checkout_clicks || 0)),
+            status: 'Активно',
+            note: 'Нажатия на кнопки оплаты в боте пользователями из Instagram'
+        },
+        {
+            category: '7. Instagram → Telegram',
+            metric: 'Instagram Telegram: Конверсия пейвол → клик оплаты (%)',
+            last: calcPct(Number(last.ig_bot_checkout_clicks || 0), Number(last.ig_bot_paywall_views || 0)),
+            prev: calcPct(Number(prev.ig_bot_checkout_clicks || 0), Number(prev.ig_bot_paywall_views || 0)),
+            change: '-',
+            status: 'Активно',
+            note: 'ig_bot_checkout_clicks / ig_bot_paywall_views'
         }
     ];
 
@@ -617,17 +943,19 @@ async function exportWeeklyMetrics() {
         ].map(escapeCsv).join(';'));
     }
 
-    // Spacer
+    // Spacer + Section 2: Top-5 Campaigns (filtered!)
     csvLines.push('');
-    csvLines.push(['=== ТОП-5 КАМПАНИЙ ПО ВИЗИТАМ ЗА 7 ДНЕЙ ==='].map(escapeCsv).join(';'));
+    csvLines.push(['=== ТОП-5 КАМПАНИЙ ЗА 7 ДНЕЙ (БЕЗ ВНУТРЕННЕГО И ТЕСТОВОГО ТРАФИКА) ==='].map(escapeCsv).join(';'));
 
     const campHeader = [
         'Кампания (utm_campaign / start_param)',
         'Источник (utm_source)',
+        'Канал (utm_medium)',
         'Визиты портала',
         'Старты тестов',
         'Завершено тестов',
         'Запуски бота',
+        'Новые в боте',
         'Клики оплаты'
     ];
     csvLines.push(campHeader.map(escapeCsv).join(';'));
@@ -637,10 +965,12 @@ async function exportWeeklyMetrics() {
             csvLines.push([
                 c.campaign,
                 c.source,
+                c.medium,
                 c.visits,
                 c.test_starts,
                 c.test_completes,
                 c.bot_starts,
+                c.bot_signups,
                 c.checkout_clicks
             ].map(escapeCsv).join(';'));
         }
@@ -648,6 +978,8 @@ async function exportWeeklyMetrics() {
         csvLines.push([
             '(данные накапливаются: новые события с UTM метками)',
             '-',
+            '-',
+            0,
             0,
             0,
             0,
@@ -656,32 +988,85 @@ async function exportWeeklyMetrics() {
         ].map(escapeCsv).join(';'));
     }
 
+    // Spacer + Section 3: Full Channel Breakdown (source / medium / campaign / destination)
+    csvLines.push('');
+    csvLines.push(['=== ДЕТАЛИЗАЦИЯ ПО КАНАЛАМ (SOURCE / MEDIUM / CAMPAIGN / DESTINATION) ЗА 7 ДНЕЙ ==='].map(escapeCsv).join(';'));
+
+    const breakdownHeader = [
+        'Источник (utm_source)',
+        'Канал (utm_medium)',
+        'Кампания (utm_campaign)',
+        'Платформа (destination)',
+        'Визиты / Запуски (/start)',
+        'Уникальные (в рамках платформы)',
+        'Старты тестов',
+        'Завершения тестов',
+        'Регистрации (portal_signup / bot_signup)',
+        'Повторные запуски бота',
+        'Переходы в Telegram (bot_click)',
+        'Первое питание (first_meal)',
+        'Просмотры пейвола',
+        'Клики оплаты'
+    ];
+    csvLines.push(breakdownHeader.map(escapeCsv).join(';'));
+
+    for (const row of channelBreakdown) {
+        csvLines.push([
+            row.utm_source,
+            row.utm_medium,
+            row.utm_campaign,
+            row.destination,
+            row.entries_count,
+            row.unique_actors,
+            row.test_starts,
+            row.test_completes,
+            row.signups,
+            row.repeat_bot_starts,
+            row.bot_clicks,
+            row.first_meals,
+            row.paywall_views,
+            row.checkout_clicks
+        ].map(escapeCsv).join(';'));
+    }
+
     const csvContent = '\uFEFF' + csvLines.join('\r\n');
 
     const dateStr = getFormattedDate();
-    const fileName = `vireyou_funnel_${dateStr}.csv`;
-
-    const gdriveDir = '/Users/mogilevandrei/Library/CloudStorage/GoogleDrive-mogilev.andrey@gmail.com/Мой диск/VIReyou/VIReyou_Аналитика';
-    const localDir = path.resolve(__dirname, 'exports');
+    const fileName = options.testOutputPath
+        ? path.basename(options.testOutputPath)
+        : `vireyou_funnel_${dateStr}.csv`;
 
     const savedPaths: string[] = [];
 
-    // Local exports folder
-    if (!fs.existsSync(localDir)) {
-        fs.mkdirSync(localDir, { recursive: true });
-    }
-    const localFilePath = path.join(localDir, fileName);
-    fs.writeFileSync(localFilePath, csvContent, 'utf8');
-    savedPaths.push(localFilePath);
-
-    // Google Drive
-    if (fs.existsSync(gdriveDir)) {
-        const gdriveFilePath = path.join(gdriveDir, fileName);
-        fs.writeFileSync(gdriveFilePath, csvContent, 'utf8');
-        savedPaths.push(gdriveFilePath);
-        console.log(`[METRICS EXPORT] Successfully saved to Google Drive: ${gdriveFilePath}`);
+    if (options.testOutputPath) {
+        const outDir = path.dirname(options.testOutputPath);
+        if (!fs.existsSync(outDir)) {
+            fs.mkdirSync(outDir, { recursive: true });
+        }
+        fs.writeFileSync(options.testOutputPath, csvContent, 'utf8');
+        savedPaths.push(options.testOutputPath);
+        console.log(`[METRICS EXPORT] TEST export saved to: ${options.testOutputPath}`);
     } else {
-        console.warn(`[METRICS EXPORT] Google Drive directory not accessible: ${gdriveDir}`);
+        const gdriveDir = '/Users/mogilevandrei/Library/CloudStorage/GoogleDrive-mogilev.andrey@gmail.com/Мой диск/VIReyou/VIReyou_Аналитика';
+        const localDir = path.resolve(__dirname, 'exports');
+
+        // Local exports folder
+        if (!fs.existsSync(localDir)) {
+            fs.mkdirSync(localDir, { recursive: true });
+        }
+        const localFilePath = path.join(localDir, fileName);
+        fs.writeFileSync(localFilePath, csvContent, 'utf8');
+        savedPaths.push(localFilePath);
+
+        // Google Drive
+        if (fs.existsSync(gdriveDir)) {
+            const gdriveFilePath = path.join(gdriveDir, fileName);
+            fs.writeFileSync(gdriveFilePath, csvContent, 'utf8');
+            savedPaths.push(gdriveFilePath);
+            console.log(`[METRICS EXPORT] Successfully saved to Google Drive: ${gdriveFilePath}`);
+        } else {
+            console.warn(`[METRICS EXPORT] Google Drive directory not accessible: ${gdriveDir}`);
+        }
     }
 
     console.log(`[METRICS EXPORT] Export completed: ${fileName}`);
@@ -691,12 +1076,15 @@ async function exportWeeklyMetrics() {
         fileName,
         savedPaths,
         csvContent,
-        topCampaignsCount: topCampaigns.length
+        topCampaignsCount: topCampaigns.length,
+        channelBreakdownCount: channelBreakdown.length,
     };
 }
 
 if (require.main === module) {
-    exportWeeklyMetrics()
+    const testOutIdx = process.argv.indexOf('--test-output');
+    const testOutputPath = testOutIdx !== -1 ? process.argv[testOutIdx + 1] : undefined;
+    exportWeeklyMetrics({ testOutputPath })
         .then(() => process.exit(0))
         .catch(err => {
             console.error('[METRICS EXPORT] Fatal error:', err);

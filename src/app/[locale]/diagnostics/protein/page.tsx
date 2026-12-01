@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { trackEvent, getCookie } from '@/lib/analytics';
+import { trackEvent, getCookie, getCurrentPortalUtm } from '@/lib/analytics';
+import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { 
     ShieldCheck, User, Scale, Ruler, Utensils, 
     ArrowLeft, Save, Loader2, CheckCircle, AlertCircle, 
@@ -185,8 +186,7 @@ export default function ProteinCalculatorPage() {
 
             // Send analytics event (without raw weight/height)
             const ageGroup = parsedAge < 40 ? '<40' : (parsedAge <= 64 ? '40–64' : '65+');
-            const utmCampaign = getCookie('vireyou_utm_campaign') || null;
-            const utmContent = getCookie('vireyou_utm_content') || null;
+            const currentUtm = getCurrentPortalUtm();
 
             trackEvent(eventType, {
                 testType: 'protein',
@@ -195,8 +195,10 @@ export default function ProteinCalculatorPage() {
                 age_group: ageGroup,
                 goal,
                 activity,
-                utm_campaign: utmCampaign,
-                utm_content: utmContent,
+                utm_source: currentUtm.utm_source,
+                utm_medium: currentUtm.utm_medium,
+                utm_campaign: currentUtm.utm_campaign,
+                utm_content: currentUtm.utm_content,
                 score: res.gramsLow && res.gramsHigh ? Math.round((res.gramsLow + res.gramsHigh) / 2) : null,
                 interpretation: res.status === 'ok' ? `${res.gramsLow}–${res.gramsHigh} g/day` : 'see_doctor',
                 is_anonymous: !isAuthenticated
@@ -257,14 +259,11 @@ export default function ProteinCalculatorPage() {
         }
     };
 
-    // Build Telegram bot link with UTM
+    // Build Telegram bot link with full UTM preservation (e.g., instagram/bio/profile -> web_protein--ig--bio--profile)
     const botUrl = useMemo(() => {
         if (typeof window === 'undefined') return 'https://t.me/vireyou_bot?start=web_protein';
-        const urlParams = new URLSearchParams(window.location.search);
-        const rawCampaign = urlParams.get('utm_campaign') || getCookie('vireyou_utm_campaign') || '';
-        const sanitized = rawCampaign.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
-        const startParam = sanitized ? `web_protein_${sanitized}` : 'web_protein';
-        return `https://t.me/vireyou_bot?start=${startParam}`;
+        const utm = getCurrentPortalUtm();
+        return buildPortalToBotUrl('protein', utm);
     }, []);
 
     const handleBotClick = () => {
