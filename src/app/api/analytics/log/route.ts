@@ -8,13 +8,32 @@ import {
     isSensitiveValue,
     UTM_COOKIE_MAX_AGE_SECONDS,
 } from '@/lib/analytics/attribution';
+import {
+    verifySignedInternalCookie,
+    verifyInternalActivationToken,
+} from '@/lib/analytics/internal-auth';
+import { classifyPortalTraffic } from '@/lib/analytics/bot-classifier';
 
-function sanitizeMeta(rawMeta: any): Record<string, any> {
+// Служебные ключи, которые публичный клиент НЕ имеет права подделывать через body/meta
+const RESERVED_SERVER_META_KEYS = new Set([
+    'is_internal',
+    'is_test',
+    'payload_kind',
+    'traffic_class',
+    'bot_signals',
+]);
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeClientMeta(rawMeta: any): Record<string, any> {
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
         return {};
     }
     const clean: Record<string, any> = {};
     for (const [k, v] of Object.entries(rawMeta)) {
+        if (RESERVED_SERVER_META_KEYS.has(k)) {
+            continue; // Никогда не принимаем служебные флаги исключения от клиента
+        }
         if (typeof v === 'string' && isSensitiveValue(v)) {
             clean[k] = '[redacted]';
         } else {
@@ -29,27 +48,60 @@ export async function POST(req: NextRequest) {
         const body = await req.json().catch(() => ({}));
         const { event, path, meta } = body;
 
-        if (!event) {
+        if (!event || typeof event !== 'string') {
             return NextResponse.json({ error: 'Missing event' }, { status: 400 });
         }
 
-        // 1. Resolve user if authenticated
+        // 1. Resolve authenticated user (and admin role) strictly on server
         let userId: string | null = null;
+        let isAdminUser = false;
         try {
             const supabase = await createClient();
             const { data: { user } } = await supabase.auth.getUser();
             if (user) {
                 userId = user.id;
+                if (!isInternalUserId(userId)) {
+                    const dbUser = await prisma.user.findUnique({
+                        where: { id: userId },
+                        select: { role: true }
+                    });
+                    isAdminUser = dbUser?.role === 'admin';
+                }
             }
         } catch {
-            // Ignore auth error for anon
+            // Ignore auth error for anonymous visitors
         }
 
-        // 2. Resolve session ID from cookies or body
-        const sidCookie = req.cookies.get('vireyou_sid')?.value;
-        const sessionId = body.session_id || sidCookie || crypto.randomUUID();
+        // 2. Determine internal / test flags STRICTLY on server (never from public client body/meta)
+        const internalCookieVal = req.cookies.get('vireyou_internal')?.value;
+        const hasValidInternalCookie = await verifySignedInternalCookie(internalCookieVal);
+        const testHeaderToken = req.headers.get('x-vireyou-test-token');
+        const hasValidTestHeader = await verifyInternalActivationToken(testHeaderToken);
 
-        // 3. Resolve UTM parameters atomically:
+        const isInternal = Boolean(
+            hasValidInternalCookie ||
+            hasValidTestHeader ||
+            isAdminUser ||
+            (userId && isInternalUserId(userId))
+        );
+        const isTestFlag = Boolean(hasValidTestHeader && (body.is_test === true || meta?.is_test === true));
+
+        // 3. Resolve session ID securely:
+        //    - Always prefer server-set cookie `vireyou_sid` over body.session_id to prevent session poisoning.
+        //    - Only accept non-UUID / `test_*` session_id when server test header is verified.
+        const sidCookie = req.cookies.get('vireyou_sid')?.value;
+        let sessionId: string;
+        if (hasValidTestHeader && typeof body.session_id === 'string' && body.session_id.trim()) {
+            sessionId = body.session_id.trim().slice(0, 128);
+        } else if (sidCookie && UUID_RE.test(sidCookie)) {
+            sessionId = sidCookie;
+        } else if (typeof body.session_id === 'string' && UUID_RE.test(body.session_id)) {
+            sessionId = body.session_id;
+        } else {
+            sessionId = crypto.randomUUID();
+        }
+
+        // 4. Resolve UTM parameters atomically:
         //    - If body explicitly sends a new URL UTM set (utm_explicit: true), use ONLY the body set
         //      so missing fields do NOT fall back to stale cookies.
         //    - Otherwise read from cookies (last non-direct click, 30 days) with optional body overrides.
@@ -68,35 +120,45 @@ export async function POST(req: NextRequest) {
             };
 
         const normalizedUtm = normalizePortalUtm(rawUtm);
-        const source = body.source || 'portal';
+        const eventName = event.trim().slice(0, 64);
+        const source = 'portal'; // Public web endpoint always logs destination='portal'
 
-        // Check internal / test traffic flag (cookie, body, meta, known team user_id)
-        const isInternalCookie = req.cookies.get('vireyou_internal')?.value === '1';
-        const isTestFlag = body.is_test === true || meta?.is_test === true;
-        let isInternal = isInternalCookie || isTestFlag || body.is_internal === true || meta?.is_internal === true;
-        if (!isInternal && userId && isInternalUserId(userId)) {
-            isInternal = true;
+        const safeMeta = sanitizeClientMeta(meta);
+
+        // Non-destructive traffic classification for portal_visit (never drops real Instagram users)
+        let trafficClassificationMeta: Record<string, any> = {};
+        if (eventName === 'portal_visit') {
+            const classification = classifyPortalTraffic({
+                userAgent: typeof safeMeta.userAgent === 'string' ? safeMeta.userAgent : req.headers.get('user-agent'),
+                referrer: typeof safeMeta.referrer === 'string' ? safeMeta.referrer : req.headers.get('referer'),
+                utmSource: normalizedUtm.utm_source,
+                webdriver: safeMeta.webdriver === true,
+            });
+            trafficClassificationMeta = {
+                traffic_class: classification.traffic_class,
+                ...(classification.bot_signals.length > 0 ? { bot_signals: classification.bot_signals } : {}),
+            };
         }
 
-        const safeMeta = sanitizeMeta(meta);
         const eventMeta = {
             ...safeMeta,
+            ...trafficClassificationMeta,
             ...(isInternal ? { is_internal: true } : {}),
             ...(isTestFlag ? { is_test: true } : {}),
         };
 
-        // 4. Record event in AnalyticsEvent
+        // 5. Record event in AnalyticsEvent
         const record = await prisma.analyticsEvent.create({
             data: {
-                event: String(event).trim(),
+                event: eventName,
                 user_id: userId,
                 session_id: sessionId,
-                source: source,
+                source,
                 utm_source: normalizedUtm.utm_source,
                 utm_medium: normalizedUtm.utm_medium,
                 utm_campaign: normalizedUtm.utm_campaign,
                 utm_content: normalizedUtm.utm_content,
-                path: path || null,
+                path: typeof path === 'string' ? path.slice(0, 256) : null,
                 meta: eventMeta
             }
         });

@@ -24,6 +24,10 @@ import {
     buildPortalToBotStartParam,
     TELEGRAM_START_MAX_LENGTH,
 } from '../../src/lib/analytics/attribution';
+import {
+    getInternalActivationToken,
+    createSignedInternalCookieValue,
+} from '../../src/lib/analytics/internal-auth';
 import { exportWeeklyMetrics } from '../export-weekly-metrics';
 
 const prisma = new PrismaClient();
@@ -56,6 +60,8 @@ async function getFunnelSnapshot() {
 
 async function runAll() {
     const runTag = `test_dev001_${Date.now()}`;
+    const testToken = (await getInternalActivationToken()) || '';
+    const signedInternalCookie = (await createSignedInternalCookieValue()) || '';
     const baseline = await getFunnelSnapshot();
 
     try {
@@ -76,13 +82,15 @@ async function runAll() {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=${cSource}; vireyou_utm_medium=${cMedium}; vireyou_utm_campaign=${cCampaign}; vireyou_internal=1`
+                'x-vireyou-test-token': testToken,
+                'cookie': `vireyou_utm_source=${cSource}; vireyou_utm_medium=${cMedium}; vireyou_utm_campaign=${cCampaign}; vireyou_internal=${signedInternalCookie}`
             },
             body: JSON.stringify({
                 event: 'portal_visit',
                 path: '/ru',
+                session_id: sidT01,
                 is_test: true,
-                meta: { is_test: true, test_case: 'T01' }
+                meta: { test_case: 'T01' }
             })
         });
         const logResT01 = await (await analyticsLogPost(logReqT01)).json();
@@ -110,7 +118,7 @@ async function runAll() {
         // =========================================================================
         const reqT02 = new NextRequest('https://vireyou.com/ru/diagnostics/protein', {
             headers: {
-                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=1`
+                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=${signedInternalCookie}`
             }
         });
         const resT02 = await middleware(reqT02);
@@ -119,11 +127,13 @@ async function runAll() {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=1`
+                'x-vireyou-test-token': testToken,
+                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=${signedInternalCookie}`
             },
             body: JSON.stringify({
                 event: 'test_start',
                 path: '/ru/diagnostics/protein',
+                session_id: sidT01,
                 is_test: true,
                 meta: { testType: 'protein', is_test: true, test_case: 'T02' }
             })
@@ -162,11 +172,13 @@ async function runAll() {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=1`
+                'x-vireyou-test-token': testToken,
+                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=${signedInternalCookie}`
             },
             body: JSON.stringify({
                 event: 'test_complete',
                 path: '/ru/diagnostics/protein',
+                session_id: sidT01,
                 is_test: true,
                 meta: { testType: 'protein', is_test: true, test_case: 'T03' }
             })
@@ -415,9 +427,10 @@ async function runAll() {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=1`
+                'x-vireyou-test-token': testToken,
+                'cookie': `vireyou_sid=${sidT01}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=${signedInternalCookie}`
             },
-            body: JSON.stringify({ event: 'paywall_view', path: '/ru/pricing', is_test: true, meta: { location: 'pricing_page', is_test: true } })
+            body: JSON.stringify({ event: 'paywall_view', path: '/ru/pricing', session_id: sidT01, is_test: true, meta: { location: 'pricing_page', is_test: true } })
         });
         const pwPortalRes = await (await analyticsLogPost(paywallPortalReq)).json();
         if (pwPortalRes.id) createdEventIds.push(pwPortalRes.id);
@@ -452,14 +465,15 @@ async function runAll() {
         // T22 — Исключение анонимного тестового трафика (без user_id)
         // =========================================================================
         const anonTestSid = `${runTag}_anon_shared`;
-        // Событие 1: аноним с кукой vireyou_internal=1
+        // Событие 1: аноним с кукой vireyou_internal=${signedInternalCookie}
         const anonReq1 = new NextRequest('https://vireyou.com/api/analytics/log', {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                'cookie': `vireyou_sid=${anonTestSid}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=1`
+                'x-vireyou-test-token': testToken,
+                'cookie': `vireyou_sid=${anonTestSid}; vireyou_utm_source=instagram; vireyou_utm_medium=bio; vireyou_utm_campaign=profile; vireyou_internal=${signedInternalCookie}`
             },
-            body: JSON.stringify({ event: 'portal_visit', path: '/ru', is_test: true, meta: { is_test: true } })
+            body: JSON.stringify({ event: 'portal_visit', path: '/ru', session_id: anonTestSid, is_test: true, meta: { is_test: true } })
         });
         const anonRes1 = await (await analyticsLogPost(anonReq1)).json();
         if (anonRes1.id) createdEventIds.push(anonRes1.id);
@@ -630,7 +644,7 @@ async function runAll() {
         // Тестируем также сценарий без cookies (строгий IAB) через utm_explicit: true из URL
         const iabLogReq = new NextRequest('https://vireyou.com/api/analytics/log', {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'user-agent': iabUa },
+            headers: { 'content-type': 'application/json', 'x-vireyou-test-token': testToken, 'user-agent': iabUa },
             body: JSON.stringify({
                 event: 'portal_visit',
                 path: '/ru',
@@ -769,7 +783,7 @@ async function runAll() {
         // Также проверяем /api/analytics/log на чувствительный meta & utm
         const sensReq = new NextRequest('https://vireyou.com/api/analytics/log', {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'cookie': `vireyou_sid=${runTag}_sens; vireyou_internal=1` },
+            headers: { 'content-type': 'application/json', 'x-vireyou-test-token': testToken, 'cookie': `vireyou_sid=${runTag}_sens; vireyou_internal=${signedInternalCookie}` },
             body: JSON.stringify({
                 event: 'portal_visit',
                 path: '/ru',
@@ -797,6 +811,45 @@ async function runAll() {
             `db.utm_source=${sensDb?.utm_source}, db.meta=${JSON.stringify(sensDb?.meta)}`,
             passT23,
             `event_id=${sensRes.id?.slice(0, 8)}`
+        );
+
+        // =========================================================================
+        // SEC-01 — Проверка, что публичный пользователь НЕ может подделать is_internal / is_test / session_id
+        // =========================================================================
+        const spoofMwRes = await middleware(new NextRequest('https://vireyou.com/ru?internal=1'));
+        const unsignedCookieGranted = Boolean(spoofMwRes.cookies.get('vireyou_internal'));
+
+        const spoofLogReq = new NextRequest('https://vireyou.com/api/analytics/log', {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'cookie': 'vireyou_internal=1' // unsigned forged cookie
+            },
+            body: JSON.stringify({
+                event: 'portal_visit',
+                path: '/ru',
+                session_id: 'test_forged_session',
+                is_internal: true,
+                is_test: true,
+                meta: { is_internal: true, is_test: true, payload_kind: 'internal_test' }
+            })
+        });
+        const spoofLogRes = await (await analyticsLogPost(spoofLogReq)).json();
+        if (spoofLogRes.id) createdEventIds.push(spoofLogRes.id);
+        const spoofDb = await prisma.analyticsEvent.findUnique({ where: { id: spoofLogRes.id } });
+        const spoofMeta = (spoofDb?.meta as any) || {};
+        const passSec01 = !unsignedCookieGranted
+            && spoofMeta.is_internal === undefined
+            && spoofMeta.is_test === undefined
+            && spoofMeta.payload_kind === undefined
+            && Boolean(spoofDb?.session_id && !spoofDb.session_id.startsWith('test_'));
+        record(
+            'SEC-01',
+            'Защита публичного API от подделки флагов исключения (Stage 1.6)',
+            '?internal=1 не выдаёт куку; публичный POST с is_internal/is_test/vireyou_internal=1/test_* не может пометить событие как внутреннее',
+            `unsignedCookieGranted=${unsignedCookieGranted}, is_internal=${spoofMeta.is_internal}, is_test=${spoofMeta.is_test}, sid=${spoofDb?.session_id?.slice(0, 8)}`,
+            passSec01,
+            `event_id=${spoofLogRes.id?.slice(0, 8)} (deleted in cleanup)`
         );
     } finally {
         // Очищаем ТОЛЬКО синтетические записи текущего прогона

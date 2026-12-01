@@ -54,7 +54,6 @@ export async function trackEvent(
     try {
         const path = window.location.pathname;
         const sid = getCookie('vireyou_sid') || '';
-        const isInternal = getCookie('vireyou_internal') === '1' || new URLSearchParams(window.location.search).get('internal') === '1';
 
         const urlParams = new URLSearchParams(window.location.search);
         const urlUtm = hasIncomingUtmCampaign(urlParams) ? extractUtmFromSearchParams(urlParams) : null;
@@ -67,8 +66,7 @@ export async function trackEvent(
                 event,
                 path,
                 source,
-                meta: isInternal ? { ...meta, is_internal: true } : meta,
-                is_internal: isInternal,
+                meta,
                 session_id: sid,
                 ...(resolvedUtm ? {
                     utm_source: resolvedUtm.utm_source,
@@ -115,6 +113,7 @@ export function trackPortalVisit() {
             {
                 referrer: document.referrer || null,
                 userAgent: navigator.userAgent,
+                webdriver: Boolean((navigator as any).webdriver),
                 ...(alreadyVisited && hasIncomingUtm ? { repeat_tab_utm_visit: true } : {})
             },
             'portal',

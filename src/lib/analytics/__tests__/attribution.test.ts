@@ -9,6 +9,13 @@ import {
     isSensitiveValue,
     TELEGRAM_START_MAX_LENGTH,
 } from '../attribution';
+import {
+    getInternalActivationToken,
+    verifyInternalActivationToken,
+    createSignedInternalCookieValue,
+    verifySignedInternalCookie,
+} from '../internal-auth';
+import { classifyPortalTraffic } from '../bot-classifier';
 
 describe('DEV-001 Centralized Attribution Module', () => {
     describe('Instagram canonical normalization (Portal & Bot)', () => {
@@ -206,4 +213,57 @@ describe('DEV-001 Centralized Attribution Module', () => {
             expect(ig.isSensitive).toBe(false);
         });
     });
+
+    describe('Signed internal traffic auth (Stage 1.6 security)', () => {
+        it('generates and verifies signed internal cookie and rejects unsigned value "1"', async () => {
+            const token = await getInternalActivationToken();
+            expect(token).toBeTruthy();
+            expect(await verifyInternalActivationToken(token)).toBe(true);
+            expect(await verifyInternalActivationToken('1')).toBe(false);
+            expect(await verifyInternalActivationToken('forged_token')).toBe(false);
+
+            const cookieVal = await createSignedInternalCookieValue();
+            expect(cookieVal).toMatch(/^v1\.[0-9a-f]{32}$/);
+            expect(await verifySignedInternalCookie(cookieVal)).toBe(true);
+            expect(await verifySignedInternalCookie('1')).toBe(false);
+            expect(await verifySignedInternalCookie('v1.00000000000000000000000000000000')).toBe(false);
+        });
+    });
+
+    describe('Non-destructive bot traffic classifier (Stage 5)', () => {
+        it('always classifies real Instagram IAB users as human', () => {
+            const res = classifyPortalTraffic({
+                userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/22G100 Instagram 454.1.0.41.71 (iPhone17,3; iOS 18_6; ru_RU; IABMV/1) Safari/604.1',
+                referrer: 'https://l.instagram.com/',
+                utmSource: 'instagram',
+                webdriver: false,
+            });
+            expect(res.traffic_class).toBe('human');
+        });
+
+        it('does NOT classify m.facebook.com + normal Safari alone as bot', () => {
+            const res = classifyPortalTraffic({
+                userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
+                referrer: 'https://m.facebook.com/',
+                utmSource: 'instagram',
+            });
+            expect(res.traffic_class).toBe('human');
+        });
+
+        it('classifies multi-signal m.facebook.com + anomalous Chrome/74 as suspected_bot', () => {
+            const res = classifyPortalTraffic({
+                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/74.0.3729.131 Safari/537.36',
+                referrer: 'https://www.facebook.com/',
+                utmSource: 'instagram',
+            });
+            expect(res.traffic_class).toBe('suspected_bot');
+            expect(res.bot_signals.length).toBeGreaterThanOrEqual(2);
+        });
+
+        it('classifies explicit Meta crawler or webdriver=true as confirmed_bot', () => {
+            expect(classifyPortalTraffic({ userAgent: 'facebookexternalhit/1.1' }).traffic_class).toBe('confirmed_bot');
+            expect(classifyPortalTraffic({ userAgent: 'Mozilla/5.0', webdriver: true }).traffic_class).toBe('confirmed_bot');
+        });
+    });
 });
+

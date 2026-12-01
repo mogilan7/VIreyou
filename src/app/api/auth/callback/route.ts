@@ -3,11 +3,13 @@ import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
 import prisma from '@/lib/prisma';
 import { normalizePortalUtm, buildPortalToBotUrl } from '@/lib/analytics/attribution';
+import { verifySignedInternalCookie } from '@/lib/analytics/internal-auth';
 
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url);
     const code = searchParams.get('code');
-    const next = searchParams.get('next') ?? '/cabinet';
+    const rawNext = searchParams.get('next') ?? '/cabinet';
+    const next = (rawNext.startsWith('/') && !rawNext.startsWith('//')) ? rawNext : '/cabinet';
 
     if (code) {
         const supabase = await createClient();
@@ -20,7 +22,7 @@ export async function GET(request: Request) {
                 utm_campaign: cookieStore.get('vireyou_utm_campaign')?.value || null,
                 utm_content: cookieStore.get('vireyou_utm_content')?.value || null,
             });
-            const isInternal = cookieStore.get('vireyou_internal')?.value === '1';
+            const isInternal = await verifySignedInternalCookie(cookieStore.get('vireyou_internal')?.value);
             const sid = cookieStore.get('vireyou_sid')?.value || null;
 
             // Синхронизируем нового подтверждённого пользователя в public."User" с сохранением UTM до редиректа

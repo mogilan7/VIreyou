@@ -7,6 +7,10 @@ import {
     extractUtmFromSearchParams,
     UTM_COOKIE_MAX_AGE_SECONDS,
 } from '@/lib/analytics/attribution';
+import {
+    verifyInternalActivationToken,
+    createSignedInternalCookieValue,
+} from '@/lib/analytics/internal-auth';
 
 const handleI18nRouting = createIntlMiddleware(routing);
 
@@ -21,17 +25,22 @@ export async function middleware(request: NextRequest) {
     try {
         const searchParams = request.nextUrl.searchParams;
 
-        // Check internal team query parameter (?internal=1)
+        // Check signed internal team activation query parameter (?internal=<secret_token>)
+        // Arbitrary ?internal=1 is rejected so external users cannot self-exclude from analytics.
         const internalParam = searchParams.get('internal');
-        if (internalParam === '1') {
-            response.cookies.set('vireyou_internal', '1', {
-                maxAge: 365 * 24 * 60 * 60, // 365 days
-                path: '/',
-                sameSite: 'lax',
-                httpOnly: false
-            });
-        } else if (internalParam === '0') {
+        if (internalParam === '0') {
             response.cookies.delete('vireyou_internal');
+        } else if (internalParam && await verifyInternalActivationToken(internalParam)) {
+            const signedVal = await createSignedInternalCookieValue();
+            if (signedVal) {
+                response.cookies.set('vireyou_internal', signedVal, {
+                    maxAge: 365 * 24 * 60 * 60, // 365 days
+                    path: '/',
+                    sameSite: 'lax',
+                    httpOnly: true,
+                    secure: process.env.NODE_ENV === 'production',
+                });
+            }
         }
 
         // Check or generate session_id
