@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
             },
             {
                 headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
                     'Cache-Control': 'no-store, private',
                     'Referrer-Policy': 'no-referrer',
                 },
@@ -49,3 +50,4 @@ export async function GET(req: NextRequest) {
         },
     });
 }
+

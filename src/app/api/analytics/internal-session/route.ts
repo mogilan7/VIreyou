@@ -19,7 +19,13 @@ export async function GET(req: NextRequest) {
         const status = msg.startsWith('Unauthorized') ? 401 : 403;
         return NextResponse.json(
             { error: msg },
-            { status, headers: { 'Cache-Control': 'no-store' } }
+            {
+                status,
+                headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Cache-Control': 'no-store',
+                },
+            }
         );
     }
 
@@ -29,7 +35,13 @@ export async function GET(req: NextRequest) {
     if (!activation || !signedCookie) {
         return NextResponse.json(
             { error: 'Server signing secret is not configured' },
-            { status: 500, headers: { 'Cache-Control': 'no-store' } }
+            {
+                status: 500,
+                headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Cache-Control': 'no-store',
+                },
+            }
         );
     }
 
@@ -50,6 +62,7 @@ export async function GET(req: NextRequest) {
         },
         {
             headers: {
+                'Content-Type': 'application/json; charset=utf-8',
                 'Cache-Control': 'no-store, private',
                 'Referrer-Policy': 'no-referrer',
             }
