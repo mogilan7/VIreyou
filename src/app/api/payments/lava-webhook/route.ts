@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
 
         // Send Telegram notification (in English for Lava users)
         if (user.telegram_id) {
-            const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+            const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
             const formattedDate = newExpiry.toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' });
             const planName = plan === 'PRO' ? 'VIReyou PRO' : 'VIReyou Standard';
             const messageText = `🎉 Congratulations! Your ${planName} subscription has been activated!\n\n📅 Valid until: ${formattedDate}\n\nThank you for choosing VIReyou 🌿`;
@@ -158,7 +158,7 @@ export async function POST(req: NextRequest) {
 
             // Notify L1 referrer via Telegram
             if (updatedReferrer.telegram_id) {
-                const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+                const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
                 const friendName = user.full_name || 'Your friend';
                 const newBalance = Number(updatedReferrer.balance).toFixed(0);
                 const bonusText = l1Bonus.toFixed(0);
@@ -194,7 +194,7 @@ export async function POST(req: NextRequest) {
                     });
 
                     if (updatedL2.telegram_id) {
-                        const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+                        const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
                         const newBalanceL2 = Number(updatedL2.balance).toFixed(0);
                         const bonusTextL2 = l2Bonus.toFixed(0);
                         const notifyTextL2 = `🎁 Referral bonus!\n\n👥 Your friend's friend (${user.full_name || 'user'}) paid for a subscription.\n💰 You earned: +${bonusTextL2} ₽\n💼 Your balance: ${newBalanceL2} ₽`;

@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
 
             // Отправляем уведомление в Telegram (если привязан)
             if (user.telegram_id) {
-                const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+                const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
                 const formattedDate = newExpiry.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
                 const messageText = `🎉 Поздравляем, ваша подписка ${plan === 'PRO' ? 'PRO' : 'Standard'} успешно активирована!\n\n📅 Действует до: ${formattedDate}`;
                 try {
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
 
                 // Уведомление рефереру (L1) в Telegram
                 if (updatedReferrer.telegram_id) {
-                    const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+                    const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
                     const friendName = user.full_name || 'Ваш друг';
                     const newBalance = Number(updatedReferrer.balance).toFixed(0);
                     const bonusText = l1Bonus.toFixed(0);
@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
 
                         // Уведомление рефереру (L2) в Telegram
                         if (updatedL2.telegram_id) {
-                            const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+                            const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
                             const newBalanceL2 = Number(updatedL2.balance).toFixed(0);
                             const bonusTextL2 = l2Bonus.toFixed(0);
                             const notifyTextL2 = `🎁 Реферальный бонус!\n\n👥 Друг вашего друга (${user.full_name || 'пользователь'}) оплатил подписку.\n💰 Вам начислено: +${bonusTextL2} ₽\n💼 Ваш баланс: ${newBalanceL2} ₽`;

@@ -1,7 +1,20 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { createClient } from '@/utils/supabase/server';
 
 export async function GET(request: Request) {
+  // SEC-001: Require authenticated session + specialist/admin role or strict own-user match
+  const supabase = await createClient();
+  const { data: { user: authUser } } = await supabase.auth.getUser();
+  if (!authUser) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: authUser.id },
+    select: { id: true, role: true }
+  });
+
   const { searchParams } = new URL(request.url);
   const userId = searchParams.get('userId');
   const fromStr = searchParams.get('from');
@@ -9,6 +22,11 @@ export async function GET(request: Request) {
 
   if (!userId) {
     return NextResponse.json({ error: 'userId is required' }, { status: 400 });
+  }
+
+  const isPrivileged = dbUser?.role === 'admin' || dbUser?.role === 'specialist';
+  if (!isPrivileged && authUser.id !== userId) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   const whereClause: any = { userId };

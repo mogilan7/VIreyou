@@ -1,5 +1,14 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import prisma from '@/lib/prisma';
+
+function safeSecretEqual(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 // Reference Start Date in UTC: Monday, June 1, 2026
 function resolveScheduledDate(weekNumber: number, dayOfWeek: string, timeStr: string): Date | null {
@@ -81,12 +90,14 @@ export async function POST(req: Request) {
     const body: ImportRequest = await req.json();
     const { apiKey, projectId, weekNumber, weekTitle, posts } = body;
 
-    // 1. Authenticate using static key for safety or Supabase service role
+    // 1. Authenticate using environment-configured key only (SEC-001: hardcoded static password removed)
+    const contentImportKey = process.env.CONTENT_IMPORT_API_KEY;
     const systemApiKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const isStaticKeyValid = apiKey === 'VPNTaskbot!2026';
-    const isServiceKeyValid = systemApiKey && apiKey === systemApiKey;
+    const isAuthorized =
+      safeSecretEqual(apiKey, contentImportKey) ||
+      safeSecretEqual(apiKey, systemApiKey);
 
-    if (!isStaticKeyValid && !isServiceKeyValid) {
+    if (!isAuthorized) {
       return NextResponse.json({ success: false, error: 'Unauthorized. Invalid API Key.' }, { status: 401 });
     }
 

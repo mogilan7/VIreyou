@@ -44,7 +44,7 @@ export async function submitContactForm(formData: FormData) {
             return { success: true };
         }
 
-        const botToken = process.env.VIREYOU_BOT_TOKEN || '8648031032:AAHEJ-6KQqIS_I5_VenJXR4uPCYnPk63jiM';
+        const botToken = (process.env.VIREYOU_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || "");
         const cleanName = escapeHtml(name.slice(0, 100));
         const cleanContact = escapeHtml((contact || 'Не указан').slice(0, 100));
         const cleanMessenger = escapeHtml((messenger || 'Не выбран').slice(0, 100));
