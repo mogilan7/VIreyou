@@ -21,6 +21,7 @@ import { saveTestResult } from '@/actions/save-test';
 import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { isSafeHref } from '@/lib/assistant/safeLink';
+import { Link } from '@/i18n/routing';
 
 interface AssistantModalProps {
   isOpen: boolean;
@@ -288,12 +289,12 @@ export default function AssistantModal({ isOpen, onClose }: AssistantModalProps)
                 ИИ-Коуч доступен только для авторизованных клиентов.
               </p>
               <div className="flex flex-col gap-4 mt-6">
-                <a 
-                  href="/ru/login" 
+                <Link
+                  href="/login"
                   className="w-full px-8 py-4 bg-brand-forest text-white rounded-2xl font-bold text-center shadow-xl shadow-brand-forest/20 hover:bg-brand-forest-dark transition-all transform hover:scale-[1.02] active:scale-95"
                 >
                   Войти или Создать аккаунт
-                </a>
+                </Link>
               </div>
             </div>
           )}

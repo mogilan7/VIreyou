@@ -20,16 +20,14 @@ const NavLinks = ({ mobile = false, isCabinet, isSpecialist, t, tDashboard, setI
             { name: tDashboard('cRes'), href: "/cabinet/results" },
             { name: tDashboard('cArch'), href: "/cabinet/archive" },
             { name: tDashboard('cAssgn'), href: "/cabinet/lifestyle" },
-            { name: tDashboard('cCons'), href: "/cabinet/consultations" },
+            { name: tDashboard('cWallet'), href: "/cabinet/wallet" },
+            { name: tDashboard('cSquads'), href: "/cabinet/squads" },
             { name: tDashboard('cProf'), href: "/cabinet/profile" },
         ];
 
         const specialistLinks = [
             { name: tDashboard('sDash'), href: "/specialist" },
             { name: tDashboard('sClient'), href: "/specialist/clients" },
-            { name: tDashboard('sSched'), href: "/specialist/schedule" },
-            { name: tDashboard('sAnalyt'), href: "/specialist/analytics" },
-            { name: tDashboard('sSet'), href: "/specialist/settings" },
         ];
 
         const links = isSpecialist ? specialistLinks : clientLinks;
