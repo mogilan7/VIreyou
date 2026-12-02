@@ -21,7 +21,30 @@ export async function saveTestResult({
     // 1. Get current authenticated user strictly from session
     const user = await requireUser();
 
-    // 2. Insert test result
+    // 1b. Server-side deduplication window (UX-005): prevent accidental duplicate inserts
+    //     on rapid double-clicks / retries within 15 seconds for identical test snapshot
+    try {
+        const recentCutoff = new Date(Date.now() - 15_000).toISOString();
+        const { data: recentRows } = await supabase
+            .from('test_results')
+            .select('id, score, interpretation')
+            .eq('user_id', user.id)
+            .eq('test_type', testType)
+            .gte('created_at', recentCutoff)
+            .order('created_at', { ascending: false })
+            .limit(3);
+
+        const isDuplicate = Array.isArray(recentRows) && recentRows.some(
+            (r: any) => Number(r.score) === Number(score) && String(r.interpretation || '') === String(interpretation || '')
+        );
+        if (isDuplicate) {
+            return { success: true, deduplicated: true };
+        }
+    } catch (dedupErr) {
+        console.warn('[saveTestResult] Dedup pre-check skipped:', dedupErr);
+    }
+
+    // 2. Insert test result strictly bound to authenticated user.id
     const { error } = await supabase
         .from('test_results')
         .insert({
@@ -34,11 +57,7 @@ export async function saveTestResult({
 
     if (error) {
         console.error('Error saving test result:', error)
-        try {
-            const fs = require('fs');
-            fs.appendFileSync('/tmp/save_error.txt', `${new Date().toISOString()} - ${testType} - ${error.message}\n`);
-        } catch (e) {}
-        return { success: false, error: error.message }
+        return { success: false, error: 'Не удалось сохранить результат. Попробуйте ещё раз.' }
     }
 
     // 3. If this is the energy test, update the user profile too

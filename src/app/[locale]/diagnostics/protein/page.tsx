@@ -23,6 +23,7 @@ import {
     SOURCES_DETAIL,
     PROTEIN_COEFFICIENTS
 } from '@/lib/nutrition/proteinShield';
+import { buildProteinSavePayload } from '@/lib/nutrition/proteinSavePayload';
 
 export default function ProteinCalculatorPage() {
     const t = useTranslations('ProteinShield');
@@ -56,13 +57,16 @@ export default function ProteinCalculatorPage() {
 
     // Calculation & UI state
     const [result, setResult] = useState<ProteinResult | null>(null);
+    const [calculatedInput, setCalculatedInput] = useState<ProteinInput | null>(null);
     const [validationError, setValidationError] = useState<string | null>(null);
     const [hasCalculated, setHasCalculated] = useState(false);
     const [lastCalculatedSnapshot, setLastCalculatedSnapshot] = useState<string>('');
 
-    // Analytics tracking refs
+    // Analytics & save-deduplication refs
     const hasStartedRef = useRef(false);
     const hasCompletedRef = useRef(false);
+    const savingRef = useRef(false);
+    const lastSavedSnapshotRef = useRef<string>('');
 
     // Track if form changed since last calculation
     const currentSnapshot = useMemo(() => {
@@ -166,6 +170,7 @@ export default function ProteinCalculatorPage() {
 
             const res = calcProteinShield(input);
             setResult(res);
+            setCalculatedInput(input);
             setHasCalculated(true);
             setLastCalculatedSnapshot(currentSnapshot);
             setSaveStatus('idle');
@@ -215,7 +220,7 @@ export default function ProteinCalculatorPage() {
         }
     };
 
-    // Save test result handler
+    // Save test result handler (UX-005: uses exact calculatedInput snapshot + double-click/duplicate guard)
     const handleSave = async () => {
         if (!result || result.status !== 'ok') return;
 
@@ -224,29 +229,26 @@ export default function ProteinCalculatorPage() {
             return;
         }
 
+        // Prevent rapid double-click or accidental duplicate save of the same calculation
+        if (savingRef.current || isSaving || (saveStatus === 'success' && lastSavedSnapshotRef.current === lastCalculatedSnapshot)) {
+            return;
+        }
+
+        const payload = buildProteinSavePayload(calculatedInput, result, t('gProteinPerDay'));
+        if (!payload) {
+            setSaveStatus('error');
+            return;
+        }
+
+        savingRef.current = true;
         setIsSaving(true);
         setSaveStatus('idle');
 
         try {
-            const score = result.gramsLow && result.gramsHigh ? Math.round((result.gramsLow + result.gramsHigh) / 2) : 0;
-            const res = await saveTestResult({
-                testType: 'protein',
-                score,
-                interpretation: `${result.gramsLow}–${result.gramsHigh} ${t('gProteinPerDay')}`,
-                rawData: {
-                    gender,
-                    age,
-                    weight,
-                    height,
-                    activity,
-                    goal,
-                    kidneyDisease,
-                    mealsPerDay: meals,
-                    results: result
-                }
-            });
+            const res = await saveTestResult(payload);
 
             if (res && res.success) {
+                lastSavedSnapshotRef.current = lastCalculatedSnapshot;
                 setSaveStatus('success');
             } else {
                 setSaveStatus('error');
@@ -255,6 +257,7 @@ export default function ProteinCalculatorPage() {
             console.error('Error saving protein test:', error);
             setSaveStatus('error');
         } finally {
+            savingRef.current = false;
             setIsSaving(false);
         }
     };
