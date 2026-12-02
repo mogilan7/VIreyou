@@ -82,7 +82,7 @@ export default async function MyResultsPage() {
         <div className="min-h-screen flex transition-colors duration-300">
             <Sidebar role="client" profileName={profileName} />
 
-            <main className="lg:ml-64 flex-1 p-8 md:p-12 pl-12 max-w-[1200px] w-full pt-24 lg:pt-8">
+            <main className="lg:ml-64 flex-1 p-4 sm:p-6 md:p-12 pb-24 lg:pb-12 max-w-[1200px] w-full pt-24 lg:pt-8 overflow-x-hidden">
                 {/* Header Section */}
                 <header className="mb-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
                     <div>
@@ -149,7 +149,7 @@ export default async function MyResultsPage() {
                         <span className="text-[10px] font-bold dark:text-slate-600 text-brand-gray/60 uppercase tracking-widest cursor-help dark:hover:text-slate-400 hover:text-brand-leaf transition-colors">Методология</span>
                         <span className="text-[10px] font-bold dark:text-slate-600 text-brand-gray/60 uppercase tracking-widest cursor-help dark:hover:text-slate-400 hover:text-brand-leaf transition-colors">Поддержка</span>
                     </div>
-                    <p className="dark:text-slate-600 text-brand-gray/40 text-[9px] uppercase tracking-[0.2em]">© 2026 AETERNA HEALTH PLATFORM. CLINICAL GRADE INTERFACE.</p>
+                    <p className="dark:text-slate-600 text-brand-gray/40 text-[9px] uppercase tracking-[0.2em]">© {new Date().getFullYear()} VIReYou</p>
                 </footer>
             </main>
         </div>

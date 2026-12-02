@@ -723,7 +723,11 @@
         "sarc-f": "SARC-F Questionnaire (Sarcopenia)",
         "greene-scale": "Greene Climacteric Scale",
         "ipss": "IPSS Questionnaire (Prostate Symptoms)",
-        "mief-5": "MIEF-5 Questionnaire (Erectile Function)"
+        "mief-5": "MIEF-5 Questionnaire (Erectile Function)",
+        "protein": "Protein Shield (Daily Protein)",
+        "water": "Water Intake Calculator",
+        "functional-bio-age": "Functional Biological Age",
+        "functional-reserve": "Functional Reserve Assessment"
       }
     },
     "Specialist": {

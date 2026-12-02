@@ -8,6 +8,8 @@ import {
     HeartPulse,
     GlassWater,
     ShieldAlert,
+    ShieldCheck,
+    Droplets,
     Calendar,
     ChevronDown,
     ChevronUp,
@@ -24,26 +26,35 @@ import {
     Minus,
     Trash2
 } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { useDashboardTheme } from "./ThemeContext";
 import { Link, useRouter } from "@/i18n/routing";
 
-const StatusBadge = ({ severity }: { severity: string }) => {
+const StatusBadge = ({ severity, isRu }: { severity: string; isRu: boolean }) => {
     const styles: Record<string, string> = {
         'text-teal-400': "bg-teal-400/10 text-teal-400 border-teal-400/20",
-        'text-amber-400': "bg-amber-400/10 text-amber-400 border-amber-400/20",
+        'dark:text-teal-400 text-brand-leaf': "bg-brand-leaf/10 text-brand-leaf border-brand-leaf/20 dark:bg-teal-400/10 dark:text-teal-400 dark:border-teal-400/20",
+        'text-amber-400': "bg-amber-400/10 text-amber-500 border-amber-400/20",
         'text-red-500': "bg-red-500/10 text-red-500 border-red-500/20"
     };
 
-    const labels: Record<string, string> = {
-        'text-teal-400': "Норма",
-        'text-amber-400': "Внимание",
-        'text-red-500': "Риск"
-    };
+    const labels: Record<string, string> = isRu
+        ? {
+            'text-teal-400': "Норма",
+            'dark:text-teal-400 text-brand-leaf': "Норма",
+            'text-amber-400': "Внимание",
+            'text-red-500': "Риск"
+        }
+        : {
+            'text-teal-400': "Normal",
+            'dark:text-teal-400 text-brand-leaf': "Normal",
+            'text-amber-400': "Attention",
+            'text-red-500': "Risk"
+        };
 
     return (
         <span className={`px-3 py-1 rounded-full text-xs font-medium border ${styles[severity] || styles['text-teal-400']}`}>
-            {labels[severity] || "Норма"}
+            {labels[severity] || (isRu ? "Норма" : "Normal")}
         </span>
     );
 };
@@ -64,6 +75,8 @@ interface TestResult {
 
 export default function ResultsGrid({ results }: { results: TestResult[] }) {
     const t = useTranslations('Dashboard.Results');
+    const locale = useLocale();
+    const isRu = locale === 'ru';
     const { theme } = useDashboardTheme();
     const [expandedCard, setExpandedCard] = useState<string | null>(null);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -172,6 +185,10 @@ export default function ResultsGrid({ results }: { results: TestResult[] }) {
                 break;
 
             case 'energy':
+            case 'protein':
+            case 'water':
+            case 'functional-bio-age':
+            case 'functional-reserve':
                 severity = 'ok';
                 break;
             case 'sarc-f':
@@ -241,6 +258,10 @@ export default function ResultsGrid({ results }: { results: TestResult[] }) {
             case 'RU-AUDIT': return <GlassWater className={`w-6 h-6 ${colorClass}`} />;
             case 'nicotine': return <Cigarette className={`w-6 h-6 ${colorClass}`} />;
             case 'energy': return <Flame className={`w-6 h-6 ${colorClass}`} />;
+            case 'protein': return <ShieldCheck className={`w-6 h-6 ${colorClass}`} />;
+            case 'water': return <Droplets className={`w-6 h-6 ${colorClass}`} />;
+            case 'functional-bio-age':
+            case 'functional-reserve': return <Activity className={`w-6 h-6 ${colorClass}`} />;
             case 'sarc-f': return <Activity className={`w-6 h-6 ${colorClass}`} />;
             case 'ipss': return <Activity className={`w-6 h-6 ${colorClass}`} />;
             case 'mief-5': return <Activity className={`w-6 h-6 ${colorClass}`} />;
@@ -282,7 +303,13 @@ export default function ResultsGrid({ results }: { results: TestResult[] }) {
                     const historicalResults = testResults.slice(1);
 
                     const config = getTestConfig(latestResult.test_type, latestResult.score || 0);
-                    const testName = t(`testNames.${latestResult.test_type as keyof typeof t}`) || latestResult.test_type;
+                    const testNameKey = `testNames.${latestResult.test_type}`;
+                    const testName = t.has(testNameKey as any) ? t(testNameKey as any) : latestResult.test_type;
+                    const formatScoreDisplay = (type: string, val: number) => {
+                        if (type === 'protein') return `${val} ${isRu ? 'г' : 'g'}`;
+                        if (type === 'water') return `${val} ${isRu ? 'мл' : 'ml'}`;
+                        return String(val);
+                    };
                     const isGrid = viewMode === 'grid';
 
                     return (
@@ -307,14 +334,14 @@ export default function ResultsGrid({ results }: { results: TestResult[] }) {
                                             <h3 className={`font-bold text-lg leading-tight transition-colors ${theme === 'dark' ? 'text-slate-200 group-hover:text-teal-400' : 'text-brand-text group-hover:text-brand-leaf'}`}>{testName}</h3>
                                         </div>
                                         <div className={`flex items-center gap-2 mt-2 ${isGrid ? 'flex-wrap' : ''}`}>
-                                            <span className={`font-bold text-xl px-3 py-1 rounded-lg shrink-0 ${config.severityColor} ${theme === 'dark' ? 'bg-slate-900' : 'bg-brand-sage/20'}`}>{latestResult.score}</span>
+                                            <span className={`font-bold text-xl px-3 py-1 rounded-lg shrink-0 ${config.severityColor} ${theme === 'dark' ? 'bg-slate-900' : 'bg-brand-sage/20'}`}>{formatScoreDisplay(latestResult.test_type, latestResult.score)}</span>
                                             <span className={`text-sm italic line-clamp-2 ${config.severityColor}`}>— {latestResult.interpretation}</span>
                                         </div>
                                     </div>
 
                                     <div className={`flex items-center ${isGrid ? 'justify-between mt-auto pt-5 border-t' : 'justify-end gap-3 md:gap-6'} ${theme === 'dark' ? 'border-white/5' : 'border-brand-sage/30'}`}>
                                         <div className="flex items-center gap-4">
-                                            <StatusBadge severity={config.severityColor} />
+                                            <StatusBadge severity={config.severityColor} isRu={isRu} />
                                             <div className={`p-1.5 rounded-full transition-colors ${theme === 'dark' ? 'text-slate-400 hover:bg-slate-700 bg-slate-900/50' : 'text-brand-gray hover:bg-brand-sage/20 bg-brand-sage/10'}`}>
                                                 {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                             </div>
