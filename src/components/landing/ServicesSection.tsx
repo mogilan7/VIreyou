@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import AssistantModal from "@/components/diagnostic/AssistantModal";
 
 export default function ServicesSection() {
     const t = useTranslations('Landing.Services');
+    const locale = useLocale();
+    const isRu = locale === 'ru';
     const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
     return (
@@ -31,7 +33,7 @@ export default function ServicesSection() {
                         className="group p-10 bg-[#FAFAFA] border border-brand-sage/30 rounded-[2rem] hover:bg-brand-forest transition-colors duration-500 hover:border-brand-forest cursor-pointer relative"
                     >
                         <div className="absolute top-6 right-6 opacity-0 group-hover:opacity-100 transition-opacity text-brand-mint text-xs font-bold border border-brand-mint/30 px-2 py-1 rounded-full">
-                            Запустить ИИ
+                            {isRu ? "Запустить ИИ" : "Launch AI"}
                         </div>
                         <div className="text-7xl font-serif text-brand-sage mb-10 group-hover:text-white/80 transition-colors duration-500">
                             01

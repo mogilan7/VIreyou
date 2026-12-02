@@ -15,8 +15,8 @@ export default function PublicFooter() {
             <footer className="bg-white py-12 border-t border-brand-sage/50">
                 <div className="max-w-6xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-8 md:gap-0">
                     <div className="flex flex-col items-center md:items-start max-w-xs">
-                        <div className="bg-brand-forest w-6 h-6 flex items-center justify-center text-white text-[10px] font-bold font-serif mb-4">
-                            VI
+                        <div className="bg-brand-forest px-2.5 py-1 rounded flex items-center justify-center text-white text-[11px] font-bold font-serif tracking-wide mb-4">
+                            VIReYou
                         </div>
                         <p className="text-brand-gray text-[10px] leading-relaxed text-center md:text-left">
                             {isRu
@@ -47,10 +47,10 @@ export default function PublicFooter() {
                     </div>
 
                     <div className="text-[10px] text-brand-gray/60 text-center md:text-right">
-                        &copy; {new Date().getFullYear()} VI antiage.<br />
+                        &copy; {new Date().getFullYear()} VIReYou.<br />
                         {isRu
-                            ? "Специалист по научному долголетию."
-                            : "Science-backed holistic wellness and longevity specialist."}
+                            ? "Платформа научного долголетия."
+                            : "Science-backed holistic wellness and longevity platform."}
                     </div>
                 </div>
             </footer>

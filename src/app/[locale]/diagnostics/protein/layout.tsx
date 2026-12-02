@@ -9,8 +9,8 @@ export async function generateMetadata({
   const isRu = locale === "ru";
 
   const title = isRu
-    ? "Белковый щит: сколько белка нужно мышцам с возрастом — калькулятор VIReyou"
-    : "Protein Shield: How much protein your muscles need as you age — VIReyou calculator";
+    ? "Белковый щит: сколько белка нужно мышцам с возрастом — калькулятор VIReYou"
+    : "Protein Shield: How much protein your muscles need as you age — VIReYou calculator";
 
   const description = isRu
     ? "Научно обоснованный калькулятор ориентира суточной нормы белка для сохранения мышечной массы с учётом возраста, веса и физической активности."
@@ -23,7 +23,7 @@ export async function generateMetadata({
       title,
       description,
       url: `https://vireyou.com/${locale}/diagnostics/protein`,
-      siteName: "VIReyou",
+      siteName: "VIReYou",
       type: "website",
     },
     twitter: {

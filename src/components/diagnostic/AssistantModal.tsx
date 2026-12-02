@@ -22,6 +22,7 @@ import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { isSafeHref } from '@/lib/assistant/safeLink';
 import { Link } from '@/i18n/routing';
+import { useLocale } from 'next-intl';
 
 interface AssistantModalProps {
   isOpen: boolean;
@@ -68,6 +69,8 @@ const renderTextWithLinks = (text: string) => {
 };
 
 export default function AssistantModal({ isOpen, onClose }: AssistantModalProps) {
+  const locale = useLocale();
+  const isRu = locale === 'ru';
   const [step, setStep] = useState(0); // 0: Form, 1: Chat, 2: Finished/Report
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -284,16 +287,18 @@ export default function AssistantModal({ isOpen, onClose }: AssistantModalProps)
               <div className="p-5 bg-brand-mint/10 rounded-full w-20 h-20 flex items-center justify-center mx-auto mb-4">
                 <Lock className="w-10 h-10 text-brand-forest" />
               </div>
-              <h2 className="text-2xl font-bold text-slate-800">Доступ ограничен</h2>
+              <h2 className="text-2xl font-bold text-slate-800">{isRu ? 'Доступ ограничен' : 'Sign In Required'}</h2>
               <p className="text-slate-500 text-sm">
-                ИИ-Коуч доступен только для авторизованных клиентов.
+                {isRu
+                  ? 'ИИ-ассистент VIReYou доступен для авторизованных клиентов (закрытая бета).'
+                  : 'The VIReYou AI Assistant is available to signed-in members (closed beta).'}
               </p>
               <div className="flex flex-col gap-4 mt-6">
                 <Link
                   href="/login"
                   className="w-full px-8 py-4 bg-brand-forest text-white rounded-2xl font-bold text-center shadow-xl shadow-brand-forest/20 hover:bg-brand-forest-dark transition-all transform hover:scale-[1.02] active:scale-95"
                 >
-                  Войти или Создать аккаунт
+                  {isRu ? 'Войти или Создать аккаунт' : 'Sign In or Create Account'}
                 </Link>
               </div>
             </div>

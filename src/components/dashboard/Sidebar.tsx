@@ -168,7 +168,7 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
                 {/* User Profile & Actions */}
                 <div className="px-6 mt-auto">
                     <div className="flex items-center justify-between mb-4 px-2">
-                        <span className="text-[10px] text-brand-gray tracking-widest uppercase font-bold opacity-50">Language</span>
+                        <span className="text-[10px] text-brand-gray tracking-widest uppercase font-bold opacity-50">{locale === 'ru' ? 'Язык' : 'Language'}</span>
                         <IntlLink
                             href={pathname as any}
                             locale={toggleLocale}
@@ -221,7 +221,7 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
                         onClick={handleLogout}
                         className={`w-full mt-4 flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl border transition-all text-sm font-semibold active:scale-95 ${theme === 'dark' ? 'border-white/5 text-slate-400 hover:bg-white/5' : 'border-brand-sage/30 text-brand-gray/80 hover:bg-brand-sage/20 hover:text-brand-text'}`}
                     >
-                        <LogOut size={16} className="opacity-60" /> Logout
+                        <LogOut size={16} className="opacity-60" /> {locale === 'ru' ? 'Выйти' : 'Logout'}
                     </button>
 
                 </div>

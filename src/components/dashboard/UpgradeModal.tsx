@@ -144,7 +144,7 @@ export default function UpgradeModal({ isOpen, onClose, currentPlan, locale = 'r
                             <Sparkles className="w-5 h-5 text-yellow-300" />
                             <span className="text-white/80 text-sm font-medium uppercase tracking-wider">Апгрейд до</span>
                         </div>
-                        <h2 className="text-3xl font-black text-white">VIReyou PRO</h2>
+                        <h2 className="text-3xl font-black text-white">VIReYou PRO</h2>
                         <p className="text-white/80 text-sm mt-1">Полный доступ ко всем функциям платформы</p>
                     </div>
                 </div>

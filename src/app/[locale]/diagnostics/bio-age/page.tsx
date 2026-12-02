@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useMemo, useEffect } from 'react';
 import { Activity, User, Ruler, Weight, HeartPulse, Scale, AlertCircle, ArrowLeft, Save, Loader2, CheckCircle } from 'lucide-react';
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { Link } from "@/i18n/routing";
 import { saveTestResult } from '@/actions/save-test';
 import { createClient } from '@/utils/supabase/client';
@@ -63,6 +63,8 @@ const SliderInput = ({ label, icon: Icon, value, setValue, min, max, unit }: any
 export default function BioAgeCalculatorPage() {
     const t = useTranslations('BioAgeCalculator');
     const tCommon = useTranslations('Common');
+    const locale = useLocale();
+    const isRu = locale === 'ru';
 
     // Состояния для хранения введенных данных
     const [gender, setGender] = useState('female');
@@ -329,7 +331,7 @@ export default function BioAgeCalculatorPage() {
                             
             {!isAuthenticated && (
                 <div className="text-center text-xs text-slate-500 font-medium">
-                   <a href="/ru/login" target="_blank" className="text-indigo-600 hover:underline font-bold">Войдите</a>, чтобы результаты сохранились в медархиве
+                   <Link href="/login" className="text-indigo-600 hover:underline font-bold">{isRu ? 'Войдите' : 'Sign in'}</Link>{isRu ? ', чтобы результаты сохранились в медархиве' : ' to save results in your medical archive'}
                 </div>
             )}
           </div>

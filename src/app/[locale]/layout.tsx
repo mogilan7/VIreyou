@@ -11,19 +11,19 @@ import { TelegramMiniAppAutoLogin } from "@/components/auth/TelegramMiniAppAutoL
 export const maxDuration = 60;
 
 export const metadata: Metadata = {
-  title: "VI antiage - Longevity Portal",
+  title: "VIReYou — Longevity Portal",
   description: "Science-backed holistic wellness and longevity specialist.",
   openGraph: {
-    title: "VI antiage - Longevity Portal",
+    title: "VIReYou — Longevity Portal",
     description: "Science-backed holistic wellness and longevity specialist. Discover your biological age and optimize your vitality.",
     url: "https://vireyou.com",
-    siteName: "VI antiage",
+    siteName: "VIReYou",
     images: [
       {
         url: "https://vireyou.com/og-image.png",
         width: 1200,
         height: 630,
-        alt: "VI antiage - Longevity Portal",
+        alt: "VIReYou — Longevity Portal",
       },
     ],
     locale: "en_US",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "VI antiage - Longevity Portal",
+    title: "VIReYou — Longevity Portal",
     description: "Science-backed holistic wellness and longevity specialist.",
     images: ["https://vireyou.com/og-image.png"],
   },

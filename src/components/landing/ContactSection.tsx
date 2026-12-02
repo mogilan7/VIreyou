@@ -2,11 +2,13 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Mail, MessageCircle, ChevronDown } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { submitContactForm } from "@/app/actions/contact";
 
 export default function ContactSection() {
     const t = useTranslations('Landing.Contact');
+    const locale = useLocale();
+    const isRu = locale === 'ru';
     const [isSubmitted, setIsSubmitted] = useState(false);
     const [isPending, setIsPending] = useState(false);
     const [phone, setPhone] = useState("");
@@ -208,16 +210,16 @@ export default function ContactSection() {
                             {isPending ? (
                                 <span className="flex items-center justify-center gap-2">
                                     <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                    Sending...
+                                    {isRu ? 'Отправка...' : 'Sending...'}
                                 </span>
                             ) : isSubmitted ? (
-                                'Request Sent!'
+                                (isRu ? 'Заявка отправлена!' : 'Request Sent!')
                             ) : t('btn')}
                         </button>
 
                         {isSubmitted && (
                             <p className="text-brand-forest text-center text-xs font-bold mt-4 animate-in fade-in slide-in-from-top-2 duration-500">
-                                Thank you! I will get back to you shortly.
+                                {isRu ? 'Спасибо! Мы свяжемся с вами в ближайшее время.' : 'Thank you! We will get back to you shortly.'}
                             </p>
                         )}
                     </form>
