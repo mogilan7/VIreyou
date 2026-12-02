@@ -1,3 +1,29 @@
+function parseBooleanEnv(value: string | undefined, defaultValue: boolean): boolean {
+  if (value === undefined || value === null || value.trim() === '') return defaultValue;
+  const normalized = value.trim().toLowerCase();
+  if (['false', '0', 'off', 'no'].includes(normalized)) return false;
+  if (['true', '1', 'on', 'yes'].includes(normalized)) return true;
+  return defaultValue;
+}
+
+/**
+ * Runtime server-side kill-switch for the Telegram AI Assistant (DEV-002A.1).
+ * Set FEATURE_ASSISTANT_BETA=false in VPS .env/.env.local to disable all assistant commands,
+ * voice/text assistant handlers, evening reviews, and ast_* callbacks without touching other bot features.
+ */
+export function isTelegramAssistantEnabled(): boolean {
+  return parseBooleanEnv(process.env.FEATURE_ASSISTANT_BETA, true);
+}
+
+/**
+ * Runtime server-side kill-switch for the Portal AI Assistant (DEV-002A.1).
+ * Set FEATURE_PORTAL_ASSISTANT=false on Vercel to disable talkToAssistant without touching
+ * GEMINI_API_KEY or other portal AI features (e.g., lab extraction ai-extraction.ts, carousel/parse).
+ */
+export function isPortalAssistantEnabled(): boolean {
+  return parseBooleanEnv(process.env.FEATURE_PORTAL_ASSISTANT, true);
+}
+
 export const CONFIG = {
   // Validity & Baseline
   MIN_EI_BMR_RATIO: 0.6,
@@ -25,8 +51,13 @@ export const CONFIG = {
   SYNC_GRACE_HOURS: 3,
   MAX_REPORT_ITEMS: 5,
 
-  // Feature Flags
-  FEATURE_ASSISTANT_BETA: true,
+  // Feature Flags (dynamic runtime getters backed by environment kill-switches)
+  get FEATURE_ASSISTANT_BETA(): boolean {
+    return isTelegramAssistantEnabled();
+  },
+  get FEATURE_PORTAL_ASSISTANT(): boolean {
+    return isPortalAssistantEnabled();
+  },
   FEATURE_DAILY_ACTION: false,
 
   // AI Model Configuration

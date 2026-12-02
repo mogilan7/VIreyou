@@ -453,9 +453,10 @@ Related: ${sanitizeUntrustedCardText(c.related_content) || 'None'}`
      [USED_CARDS: id1, id2]
 5. Не начинайте ответ с пересказа вопроса (запрещены «Вы спрашиваете…», «Вы упомянули…», «Что касается вопроса…»). Первая фраза сразу по сути.
 6. Если в использованной карточке упомянут калькулятор или тест портала (например, «Белковый щит» или тест водного баланса), обязательно назовите его и приведите точную ссылку из поля Related карточки (например, «Белковый щит: https://vireyou.com/ru/diagnostics/protein»).
-7. Если у использованной карточки есть противопоказания (Contraindications), обязательно упомяните главное ограничение одной короткой нейтральной строкой (например, «при болезни почек норму белка определяет врач»).
-8. Если вопрос задан про определенный возраст или группу, а карточка относится к другой (например, вопрос про 60 лет, а данные карточки для 65+), прямо укажите, для кого приведены эти данные (например: «Для людей старше 65 лет эксперты рекомендуют...»).
-9. ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ И ОСТАТКИ (СЧИТАЕТ КОД, НЕ ВЫЧИСЛЯЙ САМ):
+7. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ПРОТИВОПОКАЗАНИЙ: Если у любой использованной карточки заполнено поле Contraindications, вы ОБЯЗАНЫ включить отдельную короткую нейтральную строку с главным ограничением (например: «Важно: при заболеваниях почек норму белка определяет лечащий врач.»). Не опускайте эту строку.
+8. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ВОЗРАСТНЫХ И ПОЛОВЫХ КОГОРТ: Если в карточке указана конкретная когорта исследования или рекомендаций (например, «старше 65 лет» в PROT-AGE или «мужчины около 71 года» в Moore et al., 2015), обязательно называйте точный возрастной порог из карточки (например, «для людей старше 65 лет»), не заменяя его расплывчатым «для людей старшего возраста», особенно если возраст пользователя отличается от этой когорты.
+9. ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ И ЧИСЛОВАЯ ТОЧНОСТЬ (СЧИТАЕТ КОД, НЕ ВЫЧИСЛЯЙ САМ):
+- Никогда не добавляйте в ответ произвольные цифры (например, «3–4 приёма пищи») и строго ЗАПРЕЩЕНО самостоятельно умножать/пересчитывать г/кг на вес пользователя из профиля! Для общих описаний используйте словесные формулировки («три–четыре приёма»), а цифрами указывайте ТОЛЬКО готовые числа из карточек (например, 0,40 г/кг или пример для 70 кг из карточки) и блока данных ниже.
 - Если человек спрашивает, сколько ещё нужно съесть белка или выпить воды сегодня:
   • Строго запрещено самостоятельно рассчитывать разницу или выдумывать остаток!
   • Если в блоке ТЕКУЩИЕ ВЫЧИСЛЕННЫЕ ДАННЫЕ ЗА СЕГОДНЯ есть готовое поле protein_remaining_g или water_remaining_ml — используйте ТОЛЬКО это готовое число.
@@ -683,6 +684,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
             ? 'Data saved for today. Let us look at your trends together tomorrow 💛'
             : 'Сегодня без подробного разбора: данные дня сохранены, завтра посмотрим на них вместе 💛');
 
+      // DEV-002A.1 (U1 fix): never attach used_card_ids to a refusal/fallback message
       let messageId: string | undefined;
       if (!input.dryRun) {
         const saved = await prisma.assistantMessage.create({
@@ -690,7 +692,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
             user_id: userId,
             message: fallbackMsg,
             prompt_version: 'v1.0-stage1-fallback',
-            used_card_ids: usedCardIds,
+            used_card_ids: [],
             model: 'gemini-2.5-flash'
           }
         });
@@ -704,10 +706,36 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
 
       return {
         message: fallbackMsg,
-        usedCardIds,
+        usedCardIds: [],
         isFallback: true,
         messageId
       };
+    }
+
+    // 7b. Deterministic contraindication safety-net (DEV-002A.1 / L1 Rule #7):
+    //     If any cited card carries medical contraindications and the LLM omitted a warning line,
+    //     append a concise neutral physician caveat (no new digits, safe post-verifyNumbers).
+    if (usedCardIds.length > 0) {
+      const citedCards = cards.filter((c: any) => usedCardIds.includes(c.id));
+      const hasMedicalContra = citedCards.some((c: any) =>
+        typeof c.contraindications === 'string' &&
+        c.contraindications.trim().length > 0 &&
+        c.contraindications.trim().toLowerCase() !== 'none'
+      );
+      const alreadyMentionsCaveat = /(?:почк|врач|противопоказан|ограничен|kidney|physician|doctor|contraindicat)/iu.test(cleanMessage);
+      if (hasMedicalContra && !alreadyMentionsCaveat) {
+        const hasRenalContra = citedCards.some((c: any) =>
+          typeof c.contraindications === 'string' && /(?:почк|рскф|kidney|renal|ckd)/iu.test(c.contraindications)
+        );
+        const caveat = isEn
+          ? (hasRenalContra
+              ? 'Note: for kidney disease or other chronic conditions, your protein target should be determined by your physician.'
+              : 'Note: if you have chronic health conditions, individual targets should be agreed upon with your physician.')
+          : (hasRenalContra
+              ? 'Важно: при заболеваниях почек и других хронических состояниях норму белка определяет лечащий врач.'
+              : 'Важно: при наличии хронических заболеваний индивидуальные ориентиры лучше согласовывать с лечащим врачом.');
+        cleanMessage = `${cleanMessage}\n\n${caveat}`;
+      }
     }
 
     // 8. If partial gap passed validation: record gap and return partial answer

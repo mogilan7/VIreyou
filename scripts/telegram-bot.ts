@@ -272,7 +272,7 @@ import { validateLLMOutput, canAccessAssistantMessage } from "../src/lib/assista
 import { generateDailyReview, generateNutrientReview, recordTopicMentions } from "../src/lib/assistant/generate";
 import { calculateAllUserBaselines } from "../src/lib/assistant/baselines";
 import { generateDailyAction } from "../src/lib/assistant/daily_action";
-import { CONFIG, renderCardDetailsHtml } from "../src/lib/assistant/config";
+import { CONFIG, isTelegramAssistantEnabled, renderCardDetailsHtml } from "../src/lib/assistant/config";
 import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION } from "../src/lib/assistant/assistant_screens";
 import { runAssistantOrchestrator } from "../src/lib/assistant/orchestrator";
 import { computeNextReviewUTC, isWithinQuietHours } from "../src/lib/assistant/reviewScheduler";
@@ -372,7 +372,8 @@ bot.telegram.editMessageText = async (chatId: any, messageId: any, inlineMessage
 async function downloadTelegramFile(fileId: string, destPath: string) {
   console.log(`[DOWNLOAD] Getting file link for ${fileId}`);
   const fileLink = await bot.telegram.getFileLink(fileId);
-  console.log(`[DOWNLOAD] URL: ${fileLink.href}`);
+  const safeHref = fileLink.href.replace(/\/bot[^/]+\//, '/bot<REDACTED>/');
+  console.log(`[DOWNLOAD] URL: ${safeHref}`);
 
   const response = await axios({
     url: fileLink.href,
@@ -3236,16 +3237,36 @@ bot.action('edit_log_prompt', async (ctx: any) => {
 // VIReYou Lifestyle Assistant (Этап 1: Beta)
 // ====================================================
 
+/**
+ * Unified server-side kill-switch & beta access gate (DEV-002A.1).
+ * Checked in EVERY assistant command, text/voice handler, and ast_* callback
+ * (including onboarding, ask_more, sources/details, and feedback).
+ */
+async function ensureTelegramAssistantEnabled(ctx: any, user: any): Promise<boolean> {
+    const lang = ctx.state?.lang || 'ru';
+    if (!isTelegramAssistantEnabled()) {
+        if (user?.id) userStates[user.id] = '';
+        await ctx.reply(lang === 'en'
+            ? 'The AI Assistant is temporarily disabled for maintenance. Food, water, sleep, and activity logging continue to work normally.'
+            : 'ИИ-ассистент временно отключён для технического обслуживания. Запись питания, воды, сна и активности работает в обычном режиме.');
+        return false;
+    }
+    if (!user || !user.assistant_beta) {
+        if (user?.id) userStates[user.id] = '';
+        await ctx.reply(lang === 'en'
+            ? 'The AI Assistant is currently in private beta testing.'
+            : 'ИИ-ассистент сейчас находится на этапе закрытого бета-тестирования 💛');
+        return false;
+    }
+    return true;
+}
+
 async function handleAskAssistantStart(ctx: any) {
     const user = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
     if (!user) return ctx.reply(t(lang, 'Auth.notLinked'));
 
-    if (!CONFIG.FEATURE_ASSISTANT_BETA || !user.assistant_beta) {
-        return ctx.reply(lang === 'en' 
-            ? 'The AI Assistant is currently in private beta testing.' 
-            : 'ИИ-ассистент сейчас находится на этапе закрытого бета-тестирования 💛');
-    }
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
 
     if (!user.adult_confirmed_at) {
         return sendAgeConfirmationScreen(ctx);
@@ -3351,6 +3372,9 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
     // One message = one question. Immediately reset to normal logging mode
     userStates[user.id] = '';
 
+    // Server-side kill-switch & beta check (DEV-002A.1)
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
+
     const lang = ctx.state.lang || 'ru';
     await ctx.sendChatAction('typing');
 
@@ -3373,7 +3397,8 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
         const buttons: any[][] = [];
         buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.askMore, 'ast_ask_more')]);
 
-        if (result.usedCardIds && result.usedCardIds.length > 0 && result.messageId) {
+        // Never attach sources button when assistant fell back / refused (DEV-002A.1 / U1 fix)
+        if (!result.isFallback && result.usedCardIds && result.usedCardIds.length > 0 && result.messageId) {
             buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.details, `ast_details_${result.messageId}`)]);
         }
 
@@ -3426,7 +3451,7 @@ bot.action('menu_ask_assistant', async (ctx: any) => {
 bot.action('ast_age_confirm', async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const now = new Date();
     await prisma.user.update({
         where: { id: user.id },
@@ -3438,13 +3463,14 @@ bot.action('ast_age_confirm', async (ctx: any) => {
 
 bot.action('ast_age_decline', async (ctx: any) => {
     await ctx.answerCbQuery();
+    if (!(await ensureTelegramAssistantEnabled(ctx, ctx.state?.user))) return;
     return ctx.reply(ASSISTANT_SCREENS.AGE_CONFIRMATION.underageNotice);
 });
 
 bot.action('ast_consent_accept', async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const now = new Date();
     await prisma.user.update({
         where: { id: user.id },
@@ -3460,13 +3486,14 @@ bot.action('ast_consent_accept', async (ctx: any) => {
 
 bot.action('ast_consent_decline', async (ctx: any) => {
     await ctx.answerCbQuery();
+    if (!(await ensureTelegramAssistantEnabled(ctx, ctx.state?.user))) return;
     return ctx.reply(ASSISTANT_SCREENS.HEALTH_DATA_CONSENT.declinedNotice);
 });
 
 bot.action(/^ast_sg_toggle_(.+)$/, async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const groupId = ctx.match[1];
     if (!assistantTempSelectedGroups[user.id]) {
         assistantTempSelectedGroups[user.id] = new Set<string>();
@@ -3482,7 +3509,7 @@ bot.action(/^ast_sg_toggle_(.+)$/, async (ctx: any) => {
 bot.action('ast_sg_none', async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     assistantTempSelectedGroups[user.id] = new Set<string>();
     await prisma.user.update({
         where: { id: user.id },
@@ -3495,7 +3522,7 @@ bot.action('ast_sg_none', async (ctx: any) => {
 bot.action('ast_sg_save', async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const groups = Array.from(assistantTempSelectedGroups[user.id] || []);
     await prisma.user.update({
         where: { id: user.id },
@@ -3511,7 +3538,7 @@ bot.action('ast_sg_save', async (ctx: any) => {
 bot.action('ast_time_default', async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const tz = user.timezone || 'Europe/Moscow';
     const nextReview = computeNextReviewUTC(tz, '20:30');
     await prisma.user.update({
@@ -3525,6 +3552,7 @@ bot.action('ast_time_default', async (ctx: any) => {
 
 bot.action('ast_time_change', async (ctx: any) => {
     await ctx.answerCbQuery();
+    if (!(await ensureTelegramAssistantEnabled(ctx, ctx.state?.user))) return;
     const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('19:00', 'ast_set_time_19:00'), Markup.button.callback('19:30', 'ast_set_time_19:30')],
         [Markup.button.callback('20:00', 'ast_set_time_20:00'), Markup.button.callback('20:30', 'ast_set_time_20:30')],
@@ -3536,7 +3564,7 @@ bot.action('ast_time_change', async (ctx: any) => {
 bot.action(/^ast_set_time_(\d{2}:\d{2})$/, async (ctx: any) => {
     await ctx.answerCbQuery();
     const user = ctx.state.user;
-    if (!user) return;
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
     const chosenTime = ctx.match[1];
     const tz = user.timezone || 'Europe/Moscow';
     const nextReview = computeNextReviewUTC(tz, chosenTime);
@@ -3554,12 +3582,7 @@ bot.action('ast_ask_more', async (ctx: any) => {
     try {
         await ctx.answerCbQuery().catch(() => {});
         const user = ctx.state.user;
-        if (!user) return;
-        if (!CONFIG.FEATURE_ASSISTANT_BETA || !user.assistant_beta) {
-            return ctx.reply(ctx.state.lang === 'en' 
-                ? 'The AI Assistant is currently in private beta testing.' 
-                : 'ИИ-ассистент сейчас находится на этапе закрытого бета-тестирования 💛');
-        }
+        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
         enterAssistantQuestionMode(ctx, user);
     } catch (err: any) {
         console.error('[ast_ask_more error]:', err);
@@ -3574,7 +3597,7 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
     try {
         await ctx.answerCbQuery().catch(() => {});
         const user = ctx.state?.user;
-        if (!user) return;
+        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
         const messageId = ctx.match[1];
         const msg = await prisma.assistantMessage.findUnique({
             where: { id: messageId }
@@ -3607,7 +3630,7 @@ bot.action(/^ast_feedback_(.+)$/, async (ctx: any) => {
     try {
         await ctx.answerCbQuery().catch(() => {});
         const user = ctx.state?.user;
-        if (!user) return;
+        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
         const messageId = ctx.match[1];
         // IDOR protection (DEV-002): only allow updating feedback on the caller's own message
         await prisma.assistantMessage.updateMany({

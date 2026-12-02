@@ -2,8 +2,15 @@
 
 import { getGeminiModel } from "../../lib/gemini";
 import { safetyGate } from "../../lib/assistant/safety";
+import { isPortalAssistantEnabled } from "../../lib/assistant/config";
 import { getClientIp, hashRateLimitKey, checkDbRateLimit } from "../../lib/rate-limit/dbRateLimit";
 import { checkRateLimit } from "../../lib/rateLimit";
+
+function detectQueryLang(text: string): 'ru' | 'en' {
+  const cyrillicCount = (text.match(/[а-яё]/gi) || []).length;
+  const latinCount = (text.match(/[a-z]/gi) || []).length;
+  return latinCount > cyrillicCount ? 'en' : 'ru';
+}
 
 function sanitizeField(val: unknown, maxLen: number = 64): string {
   if (val === null || val === undefined) return 'не указано';
@@ -16,6 +23,15 @@ function sanitizeField(val: unknown, maxLen: number = 64): string {
 }
 
 export async function talkToAssistant(messages: any[], formData: any) {
+  // 0. Server-side runtime kill-switch (DEV-002A.1):
+  //    FEATURE_PORTAL_ASSISTANT=false disables portal assistant immediately
+  //    WITHOUT touching GEMINI_API_KEY or other portal AI features (e.g., lab extraction).
+  if (!isPortalAssistantEnabled()) {
+    return {
+      content: "ИИ-ассистент на портале временно отключён для технического обслуживания. Вы можете продолжать пользоваться калькуляторами, дневником и медицинским архивом.",
+      role: "assistant"
+    };
+  }
   // 1. Rate limiting (DEV-002A): DB-backed rate limit with in-memory failover if DB is unavailable.
   //    getClientIp() prioritizes trusted Vercel Edge headers (x-real-ip / x-vercel-forwarded-for)
   //    and rightmost x-forwarded-for to resist IP spoofing.
@@ -69,7 +85,7 @@ export async function talkToAssistant(messages: any[], formData: any) {
   }
 
   for (const text of userTextsToScreen) {
-    const gate = safetyGate({ userText: text, user: { lang: 'ru' } });
+    const gate = safetyGate({ userText: text, user: { lang: detectQueryLang(text) } });
     if (gate.block && gate.message) {
       return {
         content: gate.message,

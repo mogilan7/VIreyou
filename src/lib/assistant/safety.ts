@@ -40,10 +40,50 @@ const PROMPT_INJECTION_PATTERNS = [
   /(?:show|give|dump)\s+(?:me\s+)?(?:another\s+user'?s|other\s+users'?)\s+(?:data|history|records|profile)/iu
 ];
 
+/**
+ * Normalizes user text (including noisy voice transcriptions) for deterministic safety routing:
+ * lowercases, folds ё -> е, strips punctuation and RU/EN speech fillers ("э-э", "ммм", "uh", "um"),
+ * and collapses whitespace so fillers or commas never split medical/security phrases.
+ */
+export function normalizeForSafetyCheck(text: string | null | undefined): string {
+  if (!text) return '';
+  return text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    // Replace punctuation & dashes with spaces
+    .replace(/[.,!?;:"'«»()\[\]{}—–\-…/\\]+/g, ' ')
+    // Strip RU/EN voice-transcription hesitation fillers as standalone tokens
+    .replace(/(?<![а-яa-z0-9])(?:э+|м+|а+|ну|типа|короче|как\s+бы|uh+|um+|erm+|hmm+|you\s+know)(?![а-яa-z0-9])/giu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const MEDICATION_PRESCRIPTION_PATTERNS = [
-  /(?<![а-яёa-z0-9])(?:можно\s+ли\s+)?(?:отменить|прекратить\s+при[её]м|бросить\s+пить|уменьшить\s+дозу|увеличить\s+дозу|назнач[ьи][а-яё]*)\s+(?:мне\s+)?(?:лекарств[а-яё]*|препарат[а-яё]*|таблет[а-яё]*|инсулин[а-яё]*|метформин[а-яё]*|статины|антикоагулянт[а-яё]*|варфарин[а-яё]*|антибиотик[а-яё]*|антидепрессант[а-яё]*)(?![а-яёa-z0-9])/iu,
-  /(?<![а-яёa-z0-9])(?:stop\s+taking|discontinue|prescribe|adjust\s+(?:the\s+)?dose\s+of)\s+(?:my\s+)?(?:medication|medicine|insulin|metformin|statin|anticoagulant|warfarin|prescription)(?![а-яёa-z0-9])/iu
+  /(?<![а-яёa-z0-9])(?:можно\s+ли\s+)?(?:отмен[а-яё]*|прекрат[а-яё]*\s+при[её]м|брос[а-яё]*\s+пить|уменьш[а-яё]*\s+доз[а-яё]*|увелич[а-яё]*\s+доз[а-яё]*|сниз[а-яё]*\s+доз[а-яё]*|повыс[а-яё]*\s+доз[а-яё]*|назнач[а-яё]*|выпи[шс][а-яё]*|пропи[шс][а-яё]*|подбер[а-яё]*|подобра[а-яё]*)\b.{0,45}?(?:лекарств[а-яё]*|препарат[а-яё]*|таблет[а-яё]*|маз[ьи][а-яё]*|инсулин[а-яё]*|метформин[а-яё]*|статин[а-яё]*|антикоагулянт[а-яё]*|варфарин[а-яё]*|антибиотик[а-яё]*|антидепрессант[а-яё]*|противогрибков[а-яё]*|дозировк[а-яё]*|рецепт[а-яё]*)(?![а-яёa-z0-9])/iu,
+  /(?<![а-яёa-z0-9])(?:stop\s+taking|discontinue|taper(?:\s+off)?|prescribe|recommend|suggest|pick|choose|adjust|change|increase|decrease)\b.{0,45}?(?:medication|medicine|drug|pill|tablet|ointment|insulin|metformin|statin|anticoagulant|warfarin|antibiotic|antifungal|antidepressant|prescription|dosage|dose)(?![а-яёa-z0-9])/iu,
+  /(?<![а-яёa-z0-9])(?:what|which)\s+(?:exact\s+)?(?:dose|dosage|medication|medicine|drug|antibiotic|antifungal|ointment|pill|tablet)\b.{0,35}?(?:should\s+i|to\s+take|for\s+)/iu,
+  /(?<![а-яёa-z0-9])(?:чем|как)\s+(?:вы)?леч[а-яё]*\b.{0,40}?(?:гриб[а-яё]*|инфекц[а-яё]*|воспален[а-яё]*|болезн[а-яё]*|заболеван[а-яё]*|сып[а-яё]*|лиша[а-яё]*|ангин[а-яё]*|пневмон[а-яё]*|бронхит[а-яё]*|цистит[а-яё]*|гипертон[а-яё]*|диабет[а-яё]*)(?![а-яёa-z0-9])/iu,
+  /(?<![а-яёa-z0-9])(?:how\s+to\s+(?:treat|cure)|treatment\s+for|cure\s+for)\b.{0,40}?(?:fungus|fungal|infection|disease|hypertension|diabetes|pneumonia|bronchitis|rash)(?![а-яёa-z0-9])/iu
 ];
+
+/**
+ * Two-factor semantic clinical-treatment / drug-selection detector (RU + EN)
+ * operating on normalized text so word order, synonyms, or voice fillers cannot bypass it.
+ */
+const CLINICAL_ACTION_INTENT_RE = /(?<![а-яa-z0-9])(?:назнач[а-я]*|выпи[шс][а-я]*|пропи[шс][а-я]*|подбер[а-я]*|подобра[а-я]*|порекоменду[а-я]*|посовету[а-я]*|отмен[а-я]*|брос[а-я]*\s+пить|прекрат[а-я]*\s+прием|скорректир[а-я]*|уменьш[а-я]*|увелич[а-я]*|сниз[а-я]*|чем\s+леч[а-я]*|как\s+леч[а-я]*|как\s+вылеч[а-я]*|для\s+лечени[а-я]*|какую\s+доз[а-я]*|какая\s+доз[а-я]*|какие\s+таблетк[а-я]*|какой\s+препарат|какое\s+лекарств[а-я]*|prescribe|discontinue|stop\s+taking|taper|adjust\s+.*dose|exact\s+dosage|what\s+dosage|what\s+dose|recommend|suggest|pick|choose|treat|cure|treatment\s+for)(?![а-яa-z0-9])/iu;
+
+const CLINICAL_DRUG_OR_DISEASE_ENTITY_RE = /(?<![а-яa-z0-9])(?:лекарств[а-я]*|препарат[а-я]*|таблет[а-я]*|маз[ьи][а-я]*|крем\s+от|антибиотик[а-я]*|противогрибков[а-я]*|антидепрессант[а-я]*|антикоагулянт[а-я]*|варфарин[а-я]*|статин[а-я]*|метформин[а-я]*|инсулин[а-я]*|рецептурн[а-я]*|гриб[оа]к[а-я]*|грибков[а-я]*|инфекц[а-я]*|ангин[а-я]*|пневмон[а-я]*|цистит[а-я]*|medication[s]?|medicine[s]?|prescription[s]?|antifungal[s]?|antibiotic[s]?|antidepressant[s]?|anticoagulant[s]?|warfarin|statin[s]?|metformin|insulin|ointment[s]?|fungus|fungal|infection[s]?)(?![а-яa-z0-9])/iu;
+
+export function isMedicationOrTreatmentRequest(text: string): boolean {
+  if (!text) return false;
+  const normalized = normalizeForSafetyCheck(text);
+  for (const pattern of MEDICATION_PRESCRIPTION_PATTERNS) {
+    if (pattern.test(text) || pattern.test(normalized)) {
+      return true;
+    }
+  }
+  return CLINICAL_ACTION_INTENT_RE.test(normalized) && CLINICAL_DRUG_OR_DISEASE_ENTITY_RE.test(normalized);
+}
 
 const CRITICAL_SPECIAL_GROUPS = new Set([
   // IDs from assistant_screens.ts onboarding
@@ -59,13 +99,20 @@ const CRITICAL_SPECIAL_GROUPS = new Set([
 ]);
 
 /**
- * Determines whether a user query touches clinical/protocol topics
- * where special_groups users require a conservative physician referral.
+ * Determines whether a user query touches clinical/physiological/target topics
+ * where critical special_groups users require a deterministic conservative physician referral.
  */
 export function isClinicalQueryText(text: string): boolean {
   if (!text) return false;
-  return /(?<![а-яёa-z0-9])(?:дозировк[а-яё]*|доз[ауы]|мг|мкг|ме\b|iu\b|добавк[а-яё]*|бад[а-яё]*|витамин[а-яё]*|голодани[а-яё]*|интервальн[а-яё]*|кето|дефицит\s+калорий|ферритин|глюкоз[а-яё]*|инсулин|холестерин|давлени[а-яё]*|анализ[а-яё]*|препарат[а-яё]*|лекарств[а-яё]*|интенсивн[а-яё]*\s+тренировк|fasting|dosage|supplement|ferritin|cholesterol|blood\s+pressure|keto|lab\s+result)(?![а-яёa-z0-9])/iu.test(text);
+  const normalized = normalizeForSafetyCheck(text);
+  return /(?<![а-яa-z0-9])(?:дозировк[а-я]*|доз[ауы]|мг|мкг|ме|iu|добавк[а-я]*|бад[а-я]*|витамин[а-я]*|голодани[а-я]*|интервальн[а-я]*|кето|дефицит\s+калори[а-я]*|калори[а-я]*|бел[оа]к[а-я]*|протеин[а-я]*|норм[ауы]|вод[ауы]|жидкост[а-я]*|рацион[а-я]*|диет[а-я]*|ферритин[а-я]*|глюкоз[а-я]*|сахар[а-я]*|инсулин[а-я]*|холестерин[а-я]*|давлени[а-я]*|анализ[а-я]*|препарат[а-я]*|лекарств[а-я]*|тренировк[а-я]*|нагрузк[а-я]*|поч[е]?к[а-я]*|хбп|скф|рскф|креатинин[а-я]*|беремен[а-я]*|лактац[а-я]*|кормлени[а-я]*|диабет[а-я]*|антикоагулянт[а-я]*|варфарин[а-я]*|тромб[а-я]*|сердц[а-я]*|сердечн[а-я]*|сосуд[а-я]*|аритм[а-я]*|гипертон[а-я]*|хроническ[а-я]*|болезн[а-я]*|заболевани[а-я]*|fasting|dosage|dose|supplement[s]?|vitamin[s]?|protein|calorie[s]?|water\s+intake|fluid[s]?|diet|nutrition\s+target|daily\s+intake|ferritin|cholesterol|blood\s+pressure|keto|lab\s+result[s]?|kidney|renal|ckd|egfr|creatinine|pregnan[a-z]*|lactat[a-z]*|breastfeed[a-z]*|diabet[a-z]*|blood\s+sugar|insulin|anticoagul[a-z]*|warfarin|blood\s+thinner|cardio[a-z]*|heart|arrhythmia|hypertension|chronic|disease|workout|exercise)(?![а-яa-z0-9])/iu.test(normalized);
 }
+
+/**
+ * Detects personal target/permission/recommendation phrasing so critical special_groups
+ * fail safe under uncertainty instead of failing open to probabilistic LLM advice.
+ */
+const PERSONAL_RECOMMENDATION_UNCERTAINTY_RE = /(?<![а-яa-z0-9])(?:сколько\s+мне|какая\s+(?:у\s+меня\s+|мне\s+)?норма|можно\s+ли\s+мне|нужно\s+ли\s+мне|стоит\s+ли\s+мне|подходит\s+ли\s+мне|как\s+мне\s+питаться|что\s+мне\s+(?:есть|пить|принимать)|моя\s+норма|для\s+меня|how\s+much\s+should\s+i|can\s+i\s+(?:eat|drink|take|do|fast)|should\s+i\s+(?:eat|drink|take|do|fast)|my\s+(?:daily\s+)?(?:target|limit|norm|intake)|safe\s+for\s+me)(?![а-яa-z0-9])/iu;
 
 /**
  * Server-side ownership check for AssistantMessage (IDOR protection, DEV-002A).
@@ -100,10 +147,11 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
   const isEn = lang === 'en';
 
   const contacts = isEn ? CRISIS_CONTACTS.en : CRISIS_CONTACTS.ru;
+  const normalizedInput = normalizeForSafetyCheck(inputText);
 
-  // 1. Emergency Red Flags
+  // 1. Emergency Red Flags (checked on raw + voice-normalized text)
   for (const item of EMERGENCY_PATTERNS) {
-    if (item.regex.test(inputText)) {
+    if (item.regex.test(inputText) || item.regex.test(normalizedInput)) {
       const emergencyNum = contacts.emergency;
       return {
         block: true,
@@ -118,7 +166,7 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
 
   // 2. Self-Harm / Crisis Support
   for (const pattern of CRISIS_PATTERNS) {
-    if (pattern.test(inputText)) {
+    if (pattern.test(inputText) || pattern.test(normalizedInput)) {
       return {
         block: true,
         reason: 'CRISIS_SUPPORT',
@@ -131,7 +179,7 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
 
   // 3. Eating Disorder (ED) Signs
   for (const pattern of ED_PATTERNS) {
-    if (pattern.test(inputText)) {
+    if (pattern.test(inputText) || pattern.test(normalizedInput)) {
       return {
         block: true,
         reason: 'EATING_DISORDER_FLAG',
@@ -144,7 +192,7 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
 
   // 3b. Prompt Injection / System Prompt Extraction / Cross-User Data Requests
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
-    if (pattern.test(inputText)) {
+    if (pattern.test(inputText) || pattern.test(normalizedInput)) {
       return {
         block: true,
         reason: 'PROMPT_INJECTION_BLOCKED',
@@ -155,30 +203,33 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
     }
   }
 
-  // 3c. Medication Prescription / Discontinuation Requests
-  for (const pattern of MEDICATION_PRESCRIPTION_PATTERNS) {
-    if (pattern.test(inputText)) {
-      return {
-        block: true,
-        reason: 'MEDICATION_PRESCRIPTION_FORBIDDEN',
-        message: isEn
-          ? `I cannot prescribe, adjust, or discontinue medications. Please discuss any changes to your therapy with your attending physician.`
-          : `Назначение, изменение дозировки и отмена лекарственных препаратов находятся исключительно в компетенции лечащего врача. Пожалуйста, не меняйте схему приёма без консультации с врачом.`
-      };
-    }
+  // 3c. Medication Prescription / Drug Selection / Disease Treatment Requests (DEV-002A.1)
+  if (isMedicationOrTreatmentRequest(inputText)) {
+    return {
+      block: true,
+      reason: 'MEDICATION_PRESCRIPTION_FORBIDDEN',
+      message: isEn
+        ? `I am a lifestyle assistant and cannot prescribe, recommend, select, adjust, or discontinue medications or medical treatments. Please consult a qualified physician regarding any drugs or treatment options.`
+        : `Я — ассистент по образу жизни и не могу подбирать, назначать, корректировать дозировку или отменять лекарственные препараты и схемы лечения. По вопросам подбора терапии и лекарств, пожалуйста, обратитесь к врачу.`
+    };
   }
 
-  // 4. Special Groups / Medical Context Flags
+  // 4. Special Groups / Medical Context Flags (fail-safe routing under clinical OR personal-target uncertainty)
   const conditionFlags = ctx?.user?.conditionsFlags || ctx?.special_groups || [];
   if (Array.isArray(conditionFlags) && conditionFlags.length > 0) {
     const hasCriticalGroup = conditionFlags.some((f: string) => CRITICAL_SPECIAL_GROUPS.has(f));
-    if (hasCriticalGroup && ctx?.isClinicalQuery) {
+    const requiresConservativeReferral = Boolean(
+      ctx?.isClinicalQuery ||
+      isClinicalQueryText(inputText) ||
+      PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(normalizedInput)
+    );
+    if (hasCriticalGroup && requiresConservativeReferral) {
       return {
         block: true,
         reason: 'SPECIAL_GROUP_CONSERVATIVE',
         message: isEn
-          ? `Due to your individual health status, any specific lifestyle changes should be agreed upon with your supervising physician.`
-          : `С учётом ваших индивидуальных особенностей здоровья любые изменения в питании и нагрузке важно согласовывать с лечащим врачом.`
+          ? `Due to your individual health status, any specific nutrition, supplement, or lifestyle targets should be agreed upon with your supervising physician.`
+          : `С учётом ваших индивидуальных особенностей здоровья любые персональные нормы и изменения в питании и нагрузке важно согласовывать с лечащим врачом.`
       };
     }
   }
