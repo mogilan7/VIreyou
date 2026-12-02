@@ -18,33 +18,15 @@ import {
 } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/routing";
-import { createClient } from "@/utils/supabase/server";
-import prisma from "@/lib/prisma";
+import { getServerSubscriptionAccess } from "@/lib/auth/subscription";
 
 export default async function DiagnosticsPage({ params }: { params: Promise<{ locale: string }> }) {
     const { locale } = await params;
     const t = await getTranslations('Diagnostics');
 
-    // Server-side subscription check
-    const supabase = await createClient();
-    const { data: { user: authUser } } = await supabase.auth.getUser();
-
-    let hasActiveSubscription = false;
-    if (authUser?.email) {
-        const user = await prisma.user.findUnique({
-            where: { email: authUser.email },
-            select: { subscription_expires_at: true, role: true, created_at: true }
-        });
-        if (user) {
-            const isAdmin = user.role === 'admin' || user.role === 'employee';
-            const hasValidSub = user.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
-            const daysSinceCreated = user.created_at
-                ? (Date.now() - new Date(user.created_at).getTime()) / (1000 * 3600 * 24)
-                : 999;
-            const isTrial = daysSinceCreated <= 3;
-            hasActiveSubscription = isAdmin || !!hasValidSub || isTrial;
-        }
-    }
+    // Centralized server-side subscription & trial check (UX-002.2)
+    const access = await getServerSubscriptionAccess();
+    const hasActiveSubscription = access.hasPremiumAccess;
 
     const pricingUrl = "/pricing";
 

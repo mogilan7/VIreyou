@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import prisma from '@/lib/prisma'
 import { requireUser } from '@/lib/auth/guards'
+import { canAccessDiagnostic, isPremiumDiagnostic } from '@/lib/auth/subscription'
 
 export async function saveTestResult({
     testType,
@@ -20,6 +21,22 @@ export async function saveTestResult({
 
     // 1. Get current authenticated user strictly from session
     const user = await requireUser();
+
+    // 1a. Centralized server-side paywall enforcement for premium diagnostics (UX-002.2)
+    if (isPremiumDiagnostic(testType)) {
+        const granted = await prisma.accessPermission.findMany({
+            where: { user_id: user.id },
+            select: { test_id: true }
+        });
+        const access = canAccessDiagnostic(user, testType, granted.map((g) => g.test_id));
+        if (!access.hasTestAccess) {
+            return {
+                success: false,
+                code: 'SUBSCRIPTION_REQUIRED',
+                error: 'Для сохранения результатов премиум-диагностики требуется активная подписка.'
+            };
+        }
+    }
 
     // 1b. Server-side deduplication window (UX-005): prevent accidental duplicate inserts
     //     on rapid double-clicks / retries within 15 seconds for identical test snapshot

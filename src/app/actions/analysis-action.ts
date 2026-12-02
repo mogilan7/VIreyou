@@ -274,12 +274,17 @@ ${dailyLogContext}
 }
 
 import { requireUser } from "@/lib/auth/guards";
+import { evaluateSubscriptionAccess } from "@/lib/auth/subscription";
 
 /**
  * Fetch stage-2 analysis pre-data for user confirmation.
  */
 export async function fetchAnalysisPreData() {
   const user = await requireUser();
+  const access = evaluateSubscriptionAccess(user);
+  if (!access.hasPremiumAccess) {
+    return { success: false, error: "Для углублённого ИИ-анализа требуется активная подписка." };
+  }
 
   try {
     const data = await getAggregatedAnalysisData(user.id);
@@ -298,6 +303,10 @@ import { KNOWLEDGE_BASE } from "@/lib/knowledge-base";
  */
 export async function generateStage2Analysis() {
   const user = await requireUser();
+  const access = evaluateSubscriptionAccess(user);
+  if (!access.hasPremiumAccess) {
+    return { success: false, error: "Для углублённого ИИ-анализа требуется активная подписка." };
+  }
 
   try {
     const { dataContext, userId, period } = await getAggregatedAnalysisData(user.id);

@@ -32,7 +32,7 @@ export default function StarsCheckoutButton({
             });
 
             if (res.status === 401) {
-                window.location.href = '/login';
+                window.location.href = `/${locale}/login`;
                 return;
             }
 
@@ -75,8 +75,8 @@ export default function StarsCheckoutButton({
     };
 
     const defaultLabel = isEn 
-        ? `⭐️ Pay ${starsAmount} Stars` 
-        : `⭐️ Оплатить ${starsAmount} ⭐️`;
+        ? `Pay ${starsAmount} Telegram Stars` 
+        : `Оплатить ${starsAmount} Telegram Stars`;
 
     return (
         <button

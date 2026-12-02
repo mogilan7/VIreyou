@@ -75,6 +75,14 @@ export default function PricingPage() {
                     <p className="text-brand-gray text-sm md:text-base max-w-2xl mx-auto leading-relaxed">
                         {t("desc")}
                     </p>
+                    <div className="mt-6 max-w-2xl mx-auto bg-amber-50/80 border border-amber-200/80 rounded-2xl px-4 py-3 text-xs text-amber-900 leading-relaxed">
+                        <span className="font-bold uppercase tracking-wider text-[10px] mr-2 px-2 py-0.5 rounded-full bg-amber-200/70 text-amber-900">
+                            {isRu ? "Закрытая бета ИИ" : "Closed AI Beta"}
+                        </span>
+                        {isRu
+                            ? "Диалоговый ИИ-ассистент VIReYou сейчас находится в закрытом бета-тестировании и открывается поэтапно. Все инструменты дневника в Telegram, личный кабинет и 13 премиум-тестов диагностики доступны сразу после активации подписки."
+                            : "The VIReYou conversational AI Assistant is currently in closed beta and rolls out gradually. All Telegram diary tools, the personal dashboard, and all 13 premium diagnostic tests are available immediately after subscription activation."}
+                    </div>
                 </div>
 
                 {/* Pricing Cards */}
