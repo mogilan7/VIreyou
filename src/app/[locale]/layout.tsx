@@ -61,7 +61,7 @@ export default async function RootLayout({
       <body className="antialiased relative">
         <NextIntlClientProvider messages={messages}>
           <TelegramMiniAppAutoLogin locale={locale} />
-          <main className="min-h-screen w-full">
+          <main className="min-h-screen w-full overflow-x-clip">
             {children}
           </main>
           <CookieBanner />

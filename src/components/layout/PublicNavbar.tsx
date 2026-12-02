@@ -94,8 +94,9 @@ const LangSwitcher = ({ mobile = false, pathname, toggleLocale, locale, setIsMen
     <Link
         href={pathname}
         locale={toggleLocale}
+        aria-label={locale === 'en' ? 'Switch language to Russian' : 'Переключить язык на английский'}
         onClick={() => setIsMenuOpen(false)}
-        className={`text-brand-gray/60 hover:text-brand-leaf font-bold ${mobile ? 'text-lg py-4 w-full text-center text-brand-forest/60' : 'text-[10px] tracking-widest hover:text-brand-forest'}`}
+        className={`text-brand-gray/70 hover:text-brand-leaf font-bold inline-flex items-center justify-center ${mobile ? 'text-xs min-h-[44px] min-w-[44px] px-2 text-brand-forest/80' : 'text-[10px] tracking-widest min-h-[36px] min-w-[36px] px-2 hover:text-brand-forest'}`}
     >
         {locale === 'en' ? 'RU' : 'EN'}
     </Link>
@@ -125,11 +126,11 @@ export default function PublicNavbar() {
 
     return (
         <>
-            <nav className={`fixed top-0 w-full z-[150] py-2 px-6 md:px-12 flex items-center justify-between bg-brand-bg/60 backdrop-blur-[10px] border-b border-brand-sage/20 transition-all duration-300 ${(isCabinet || isSpecialist) ? 'lg:hidden' : ''}`}>
+            <nav className={`fixed top-0 w-full z-[150] py-2 px-4 sm:px-6 lg:px-12 flex items-center justify-between bg-brand-bg/60 backdrop-blur-[10px] border-b border-brand-sage/20 transition-all duration-300 ${(isCabinet || isSpecialist) ? 'lg:hidden' : ''}`}>
                 {/* Brand Logo */}
-                <div className="flex items-center">
-                    <Link href="/" onClick={() => setIsMenuOpen(false)}>
-                        <div className="relative h-20 w-40">
+                <div className="flex items-center shrink-0">
+                    <Link href="/" onClick={() => setIsMenuOpen(false)} aria-label="VIReYou Home">
+                        <div className="relative h-14 w-32 sm:h-16 sm:w-36 lg:h-20 lg:w-40">
                             <img
                                 src="/logo.png"
                                 alt="VIReYou Logo"
@@ -139,8 +140,8 @@ export default function PublicNavbar() {
                     </Link>
                 </div>
 
-                {/* Desktop Navigation */}
-                <div className="hidden md:flex items-center gap-8 text-xs tracking-widest font-semibold text-brand-gray-dark uppercase">
+                {/* Desktop Navigation (lg:1024px+ prevents tablet 768px overflow — UX-002.5) */}
+                <div className="hidden lg:flex items-center gap-6 xl:gap-8 text-xs tracking-widest font-semibold text-brand-gray-dark uppercase">
                     {!(isCabinet || isSpecialist) && (
                         <NavLinks
                             isCabinet={isCabinet}
@@ -153,28 +154,33 @@ export default function PublicNavbar() {
                     {!(isCabinet || isSpecialist) && (
                         <Link
                             href="/#contact"
-                            className="bg-brand-leaf hover:bg-brand-leaf-light text-white px-6 py-2.5 rounded-full transition-colors flex items-center ml-2"
+                            className="bg-brand-leaf hover:bg-brand-leaf-light text-white px-5 py-2.5 rounded-full transition-colors flex items-center ml-1 whitespace-nowrap"
                         >
                             {t('consultation')}
                         </Link>
                     )}
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2">
                         <LangSwitcher
                             pathname={pathname}
                             toggleLocale={toggleLocale}
                             locale={locale}
                             setIsMenuOpen={setIsMenuOpen}
                         />
-                        <Link href={isSpecialist ? "/specialist" : "/cabinet"} className="text-brand-gray-dark hover:text-brand-forest">
+                        <Link
+                            href={isSpecialist ? "/specialist" : "/cabinet"}
+                            aria-label={locale === 'ru' ? 'Личный кабинет' : 'Personal Account'}
+                            className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] text-brand-gray-dark hover:text-brand-forest rounded-full"
+                        >
                             <User size={18} />
                         </Link>
                     </div>
                 </div>
 
-                {/* Mobile Actions */}
-                <div className="md:hidden flex items-center gap-4">
+                {/* Mobile & Tablet Actions (< 1024px) */}
+                <div className="lg:hidden flex items-center gap-1 sm:gap-2">
                     {!(isCabinet || isSpecialist) && (
                         <LangSwitcher
+                            mobile
                             pathname={pathname}
                             toggleLocale={toggleLocale}
                             locale={locale}
@@ -182,21 +188,28 @@ export default function PublicNavbar() {
                         />
                     )}
                     {!(isCabinet || isSpecialist) && (
-                        <Link href={isSpecialist ? "/specialist" : "/cabinet"} className="text-brand-gray-dark">
+                        <Link
+                            href={isSpecialist ? "/specialist" : "/cabinet"}
+                            aria-label={locale === 'ru' ? 'Личный кабинет' : 'Personal Account'}
+                            className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-brand-gray-dark hover:text-brand-forest rounded-full"
+                        >
                             <User size={20} />
                         </Link>
                     )}
                     <button
+                        type="button"
                         onClick={() => setIsMenuOpen(!isMenuOpen)}
-                        className="text-brand-gray-dark focus:outline-none z-[110]"
+                        aria-label={isMenuOpen ? (locale === 'ru' ? 'Закрыть меню' : 'Close menu') : (locale === 'ru' ? 'Открыть меню' : 'Open menu')}
+                        aria-expanded={isMenuOpen}
+                        className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-brand-gray-dark focus:outline-none z-[110] rounded-full"
                     >
-                        {isMenuOpen ? <X size={28} /> : <Menu size={28} />}
+                        {isMenuOpen ? <X size={26} /> : <Menu size={26} />}
                     </button>
                 </div>
             </nav>
 
-            {/* Mobile Menu Overlay */}
-            <div className={`fixed inset-0 bg-brand-bg/98 backdrop-blur-2xl z-[100] transition-all duration-500 md:hidden flex flex-col items-center justify-start overflow-y-auto pt-32 pb-12 px-8 ${isMenuOpen ? 'opacity-100 visible shadow-2xl' : 'opacity-0 invisible pointer-events-none'} ${(isCabinet || isSpecialist) ? 'lg:hidden' : ''}`}>
+            {/* Mobile & Tablet Menu Overlay */}
+            <div className={`fixed inset-0 bg-brand-bg/98 backdrop-blur-2xl z-[100] transition-all duration-500 lg:hidden flex flex-col items-center justify-start overflow-y-auto pt-28 pb-12 px-6 ${isMenuOpen ? 'opacity-100 visible shadow-2xl' : 'opacity-0 invisible pointer-events-none'}`}>
                 <div className={`flex flex-col items-center gap-4 w-full max-w-xs transition-all duration-700 transform ${isMenuOpen ? 'translate-y-0 opacity-100' : 'translate-y-12 opacity-0'}`}>
                     <NavLinks
                         mobile
