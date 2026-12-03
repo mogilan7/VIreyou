@@ -3,6 +3,7 @@ import {
     evaluateSubscriptionAccess,
     canAccessDiagnostic,
     isPremiumDiagnostic,
+    getSidebarPlanLabel,
     FREE_DIAGNOSTIC_SLUGS,
     PREMIUM_DIAGNOSTIC_SLUGS,
 } from '../subscriptionPolicy';
@@ -111,5 +112,22 @@ describe('UX-002.2 Centralized Subscription & Paywall Access Control', () => {
         };
         expect(canAccessDiagnostic(freeUser, 'alcohol', ['RU-AUDIT'], NOW).hasTestAccess).toBe(true);
         expect(canAccessDiagnostic(freeUser, 'insomnia', ['RU-AUDIT'], NOW).hasTestAccess).toBe(false);
+    });
+
+    it('formats accurate localized Sidebar plan labels for every tier and role (RU & EN)', () => {
+        expect(getSidebarPlanLabel('free', 'ru')).toBe('Бесплатный план');
+        expect(getSidebarPlanLabel('free', 'en')).toBe('Free Plan');
+        expect(getSidebarPlanLabel('trial', 'ru')).toBe('Пробный период');
+        expect(getSidebarPlanLabel('trial', 'en')).toBe('Trial Period');
+        expect(getSidebarPlanLabel('pro', 'ru')).toBe('Премиум план');
+        expect(getSidebarPlanLabel('pro', 'en')).toBe('Premium Plan');
+        expect(getSidebarPlanLabel('expired', 'ru')).toBe('Подписка истекла');
+        expect(getSidebarPlanLabel('expired', 'en')).toBe('Subscription Expired');
+        expect(getSidebarPlanLabel('admin', 'ru', 'admin')).toBe('Администратор');
+        expect(getSidebarPlanLabel('admin', 'en', 'admin')).toBe('Admin');
+        expect(getSidebarPlanLabel('admin', 'ru', 'employee')).toBe('Сотрудник');
+        expect(getSidebarPlanLabel('admin', 'en', 'employee')).toBe('Staff');
+        expect(getSidebarPlanLabel('specialist', 'ru', 'specialist')).toBe('Специалист');
+        expect(getSidebarPlanLabel('specialist', 'en', 'specialist')).toBe('Specialist');
     });
 });

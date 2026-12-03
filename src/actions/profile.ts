@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { requireUser } from '@/lib/auth/guards';
+import { evaluateSubscriptionAccess, type AccessTier } from '@/lib/auth/subscriptionPolicy';
 
 export async function updateProfile(formData: FormData): Promise<{ success: boolean; error?: string }> {
 
@@ -107,27 +108,43 @@ export async function updateProfile(formData: FormData): Promise<{ success: bool
     }
 }
 
-export async function getSidebarProfile(): Promise<{ full_name: string | null; avatar_url: string | null; height?: string | null; date_of_birth?: string | null; welcome_data?: any } | null> {
+export async function getSidebarProfile(): Promise<{
+    full_name: string | null;
+    avatar_url: string | null;
+    height?: string | null;
+    date_of_birth?: string | null;
+    welcome_data?: any;
+    planTier: AccessTier;
+    dbRole: string | null;
+} | null> {
     try {
         const supabase = await createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return null;
 
-        const profile = await prisma.profiles.findUnique({
-            where: { id: user.id }
-        });
+        const [profile, dbUser] = await Promise.all([
+            prisma.profiles.findUnique({ where: { id: user.id } }),
+            prisma.user.findUnique({
+                where: { id: user.id },
+                select: {
+                    full_name: true,
+                    role: true,
+                    subscription_expires_at: true,
+                    created_at: true,
+                },
+            }),
+        ]);
 
-
-
-
-        if (!profile) return null;
+        const access = evaluateSubscriptionAccess(dbUser);
 
         return {
-            full_name: profile.full_name,
-            avatar_url: profile.avatar_url,
-            height: profile.height ? String(profile.height) : null,
-            date_of_birth: profile.date_of_birth ? profile.date_of_birth.toISOString() : null,
-            welcome_data: (profile as any).welcome_data
+            full_name: profile?.full_name || dbUser?.full_name || null,
+            avatar_url: profile?.avatar_url || null,
+            height: profile?.height ? String(profile.height) : null,
+            date_of_birth: profile?.date_of_birth ? profile.date_of_birth.toISOString() : null,
+            welcome_data: (profile as any)?.welcome_data,
+            planTier: access.tier,
+            dbRole: dbUser?.role ?? null,
         };
 
 

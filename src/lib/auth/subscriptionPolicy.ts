@@ -172,3 +172,32 @@ export function canAccessDiagnostic(
     const hasGrant = normalizedGrants.has(normalized);
     return { ...base, hasTestAccess: hasGrant };
 }
+
+export function getSidebarPlanLabel(
+    tier: AccessTier | null | undefined,
+    locale: string,
+    dbRole?: string | null
+): string {
+    const isRu = locale === 'ru';
+    const role = String(dbRole || '').toLowerCase();
+
+    if (role === 'employee') {
+        return isRu ? 'Сотрудник' : 'Staff';
+    }
+    switch (tier) {
+        case 'admin':
+            return isRu ? 'Администратор' : 'Admin';
+        case 'specialist':
+            return isRu ? 'Специалист' : 'Specialist';
+        case 'pro':
+            return isRu ? 'Премиум план' : 'Premium Plan';
+        case 'trial':
+            return isRu ? 'Пробный период' : 'Trial Period';
+        case 'expired':
+            return isRu ? 'Подписка истекла' : 'Subscription Expired';
+        case 'free':
+        case 'guest':
+        default:
+            return isRu ? 'Бесплатный план' : 'Free Plan';
+    }
+}

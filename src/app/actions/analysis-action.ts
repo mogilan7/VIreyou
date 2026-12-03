@@ -370,6 +370,7 @@ export async function generateStage2Analysis() {
       throw new Error("No text content returned from AI Assistant.");
     }
 
+    const supabase = await createClient();
     const { error: saveError } = await supabase
       .from("test_results")
       .insert({

@@ -5,6 +5,7 @@ import { Link as IntlLink, usePathname } from "@/i18n/routing";
 import { useDashboardTheme } from "./ThemeContext";
 import { logout } from "@/app/[locale]/login/actions/auth";
 import { getSidebarProfile } from "@/actions/profile";
+import { getSidebarPlanLabel, type AccessTier } from "@/lib/auth/subscriptionPolicy";
 
 import Image from "next/image";
 import { useState, useEffect } from "react";
@@ -33,6 +34,8 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
         }
         return null;
     });
+    const [planTier, setPlanTier] = useState<AccessTier | null>(null);
+    const [dbRole, setDbRole] = useState<string | null>(null);
 
 
     // Close sidebar on navigation (mobile)
@@ -55,6 +58,10 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
                 if (profile?.full_name) {
                     setFetchedName(profile.full_name);
                     localStorage.setItem('sidebar_fetched_name', profile.full_name);
+                }
+                if (profile?.planTier) {
+                    setPlanTier(profile.planTier);
+                    setDbRole(profile.dbRole ?? null);
                 }
             }
 
@@ -198,7 +205,9 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
                                 <p className="text-sm font-bold dark:text-slate-50 text-brand-text leading-tight truncate">{fetchedName || profileName || t('userFallback')}</p>
 
 
-                                <p className="text-[10px] text-brand-gray tracking-widest uppercase mt-1 opacity-60 font-medium">{t('cPlan')}</p>
+                                <p className="text-[10px] text-brand-gray tracking-widest uppercase mt-1 opacity-60 font-medium">
+                                    {planTier ? getSidebarPlanLabel(planTier, locale, dbRole) : (locale === 'ru' ? 'Загрузка…' : 'Loading…')}
+                                </p>
                             </div>
                         </div>
                     ) : (
