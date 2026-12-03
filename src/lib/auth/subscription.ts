@@ -31,7 +31,7 @@ export async function getServerSubscriptionAccess(
             role: true,
             subscription_expires_at: true,
             created_at: true,
-            accessPermissions: {
+            AccessPermission: {
                 select: { test_id: true },
             },
         },
@@ -43,7 +43,7 @@ export async function getServerSubscriptionAccess(
             : { ...evaluateSubscriptionAccess(null), hasTestAccess: false };
     }
 
-    const grantedTestIds = (dbUser.accessPermissions || []).map((p) => p.test_id);
+    const grantedTestIds = (dbUser.AccessPermission || []).map((p) => p.test_id);
     if (testSlug) {
         return canAccessDiagnostic(dbUser, testSlug, grantedTestIds);
     }
