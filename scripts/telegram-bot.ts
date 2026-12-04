@@ -273,8 +273,10 @@ import { generateDailyReview, generateNutrientReview, recordTopicMentions } from
 import { calculateAllUserBaselines } from "../src/lib/assistant/baselines";
 import { generateDailyAction } from "../src/lib/assistant/daily_action";
 import { CONFIG, isTelegramAssistantEnabled, renderCardDetailsHtml } from "../src/lib/assistant/config";
-import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION } from "../src/lib/assistant/assistant_screens";
+import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION, DIALOG_TEXTS } from "../src/lib/assistant/assistant_screens";
 import { runAssistantOrchestrator } from "../src/lib/assistant/orchestrator";
+import { AssistantSessionService, UpdateDeduper, UserSerialQueue, PendingClarifications, routeFreeFormMessage } from "../src/lib/assistant/session";
+import { PrismaRateLimitSessionStore } from "../src/lib/assistant/sessionStore";
 import { computeNextReviewUTC, isWithinQuietHours } from "../src/lib/assistant/reviewScheduler";
 
 const ruMessages = JSON.parse(fs.readFileSync(path.join(__dirname, '../messages/ru.json'), 'utf8'));
@@ -414,7 +416,11 @@ async function fileToBase64(filePath: string): Promise<string> {
 // Временное хранилище для подтверждения (Питание, Сон, Активность)
 const tempLog: Record<string, any> = {};
 const userStates: Record<string, string> = {};
-const assistantQuestionTimeout: Record<string, NodeJS.Timeout> = {};
+// UX-003.1: persistent assistant dialog (survives pm2 restart), duplicate-update guard, per-user serialization
+const assistantSessions = new AssistantSessionService(new PrismaRateLimitSessionStore());
+const updateDeduper = new UpdateDeduper();
+const userQueue = new UserSerialQueue();
+const pendingClarifications = new PendingClarifications();
 const assistantTempSelectedGroups: Record<string, Set<string>> = {};
 
 const ONBOARDING_STATES = {
@@ -431,6 +437,23 @@ const ONBOARDING_STATES = {
 // ----------------------------------------------------
 // Middleware: Проверка авторизации
 // ----------------------------------------------------
+// UX-003.1: drop repeated Telegram updates / callbacks (retries, double delivery, double taps on the same event)
+bot.use(async (ctx: any, next) => {
+  if (ctx.update?.__replay) return next();
+  const keys: string[] = [];
+  if (typeof ctx.update?.update_id === 'number') keys.push(`u:${ctx.update.update_id}`);
+  if (ctx.callbackQuery?.id) keys.push(`cb:${ctx.callbackQuery.id}`);
+  if (ctx.message?.message_id && ctx.chat?.id) keys.push(`m:${ctx.chat.id}:${ctx.message.message_id}`);
+  for (const k of keys) {
+    if (updateDeduper.isDuplicate(k)) {
+      console.warn(`[DEDUP] dropped duplicate ${k}`);
+      if (ctx.callbackQuery) await ctx.answerCbQuery().catch(() => {});
+      return;
+    }
+  }
+  return next();
+});
+
 bot.use(async (ctx: any, next) => {
   const tgId = ctx.from?.id.toString();
   
@@ -527,6 +550,27 @@ bot.use(async (ctx: any, next) => {
   }
 
   return next();
+});
+
+// UX-003.1: explicit navigation (commands, persistent keyboard, main menu) leaves the assistant dialog.
+const DIALOG_EXIT_BUTTONS = new Set([
+    '🍽 Записать еду', '🍽 Log Food', '💧 Вода +250 мл', '💧 Water +250 ml',
+    '📋 Меню', '📋 Menu', '⭐ Подписка', '⭐ Subscription', '⭐️ Подписка', '⭐️ Subscription',
+]);
+bot.use(async (ctx: any, next) => {
+    const user = ctx.state?.user;
+    if (user) {
+        const text = ctx.message?.text?.trim();
+        const cbData: string | undefined = ctx.callbackQuery?.data;
+        const isAskCommand = text ? /^\/(ask|assistant)(@\w+)?$/i.test(text) : false;
+        const isNav = (text && ((text.startsWith('/') && !isAskCommand) || DIALOG_EXIT_BUTTONS.has(text)))
+            || cbData === 'main_menu' || cbData === 'menu_main';
+        if (isNav) {
+            pendingClarifications.clear(user.id);
+            await assistantSessions.exit(user.id).catch((e: any) => console.warn('[DIALOG] exit on nav failed:', e?.message));
+        }
+    }
+    return next();
 });
 
 // ----------------------------------------------------
@@ -2328,9 +2372,10 @@ bot.on('voice', async (ctx: any) => {
 
     const user = ctx.state.user;
 
-    // Если пользователь в режиме вопроса ИИ-ассистенту
-    if (user && userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
-        return handleAssistantQuestionMessage(ctx, user, text);
+    // UX-003.1: unified routing for voice transcripts (active dialog continues; ambiguous questions are clarified)
+    if (user) {
+        const route = await routeIncomingFreeForm(ctx, user, text, 'voice');
+        if (route === 'HANDLED') return;
     }
 
     // Если пользователь в режиме правки — перенаправляем текст в LOG_EDIT обработчик
@@ -2517,9 +2562,10 @@ bot.on('text', async (ctx: any) => {
 
   if (!user) return ctx.reply(t(lang, 'Auth.notLinked'));
 
-  // Если пользователь в режиме вопроса ИИ-ассистенту
-  if (userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
-      return handleAssistantQuestionMessage(ctx, user, text);
+  // UX-003.1: unified routing (wizard > active assistant dialog > clarification > diary logger)
+  {
+      const route = await routeIncomingFreeForm(ctx, user, text, 'text');
+      if (route === 'HANDLED') return;
   }
 
   // Настройка Канала Марафона (через Forward) - Перенесено выше в основной bot.on('message')
@@ -2935,6 +2981,14 @@ bot.on('text', async (ctx: any) => {
   }
 
   // Обычный анализ
+  return processTextAsLog(ctx, user, text, lang);
+});
+
+/**
+ * Free-text diary logging (food / water / metrics). Extracted from the text handler so that the
+ * "Log to diary" clarification button can reuse exactly the same pipeline.
+ */
+async function processTextAsLog(ctx: any, user: any, text: string, lang: string) {
   await ctx.reply(t(lang, 'Processing.textWait'));
   try {
       const parsedData = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
@@ -2993,7 +3047,7 @@ bot.on('text', async (ctx: any) => {
       console.error("Text Error:", err);
       await ctx.reply(t(lang, 'Processing.textError'));
   }
-});
+}
 
 // ----------------------------------------------------
 // Обработка Callback Кнопок для Сохранения/Правки Питания
@@ -3245,14 +3299,14 @@ bot.action('edit_log_prompt', async (ctx: any) => {
 async function ensureTelegramAssistantEnabled(ctx: any, user: any): Promise<boolean> {
     const lang = ctx.state?.lang || 'ru';
     if (!isTelegramAssistantEnabled()) {
-        if (user?.id) userStates[user.id] = '';
+        if (user?.id) { userStates[user.id] = ''; await assistantSessions.exit(user.id).catch(() => {}); }
         await ctx.reply(lang === 'en'
             ? 'The AI Assistant is temporarily disabled for maintenance. Food, water, sleep, and activity logging continue to work normally.'
             : 'ИИ-ассистент временно отключён для технического обслуживания. Запись питания, воды, сна и активности работает в обычном режиме.');
         return false;
     }
     if (!user || !user.assistant_beta) {
-        if (user?.id) userStates[user.id] = '';
+        if (user?.id) { userStates[user.id] = ''; await assistantSessions.exit(user.id).catch(() => {}); }
         await ctx.reply(lang === 'en'
             ? 'The AI Assistant is currently in private beta testing.'
             : 'ИИ-ассистент сейчас находится на этапе закрытого бета-тестирования 💛');
@@ -3343,39 +3397,80 @@ async function sendOnboardingCompletedScreen(ctx: any) {
     return ctx.reply('✨ Кнопка быстрого доступа активирована', getPersistentKeyboard(lang, true));
 }
 
-function enterAssistantQuestionMode(ctx: any, user: any) {
-    userStates[user.id] = 'WAITING_FOR_ASSISTANT_QUESTION';
+async function enterAssistantQuestionMode(ctx: any, user: any) {
+    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
+    userStates[user.id] = ''; // entering the dialog leaves any short-lived legacy wizard
+    pendingClarifications.clear(user.id);
+    await assistantSessions.enter(user.id);
+    return ctx.reply(DIALOG_TEXTS[lang].prompt, {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([[Markup.button.callback(DIALOG_TEXTS[lang].exit, 'ast_exit')]])
+    });
+}
 
-    if (assistantQuestionTimeout[user.id]) {
-        clearTimeout(assistantQuestionTimeout[user.id]);
+type FreeFormResult = 'HANDLED' | 'CONTINUE';
+
+/**
+ * UX-003.1 unified routing for free-form text / voice transcripts.
+ * wizard > active assistant dialog > clarification of ambiguous questions > diary logger (legacy).
+ * Server-side beta access + kill switch are enforced here and again inside the assistant handler.
+ */
+async function routeIncomingFreeForm(ctx: any, user: any, text: string, source: 'text' | 'voice'): Promise<FreeFormResult> {
+    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
+    const legacyState = userStates[user.id];
+    const assistantAvailable = isTelegramAssistantEnabled() && !!user.assistant_beta
+        && !!user.adult_confirmed_at && !!user.health_consent_given_at;
+
+    let dialogActive = false;
+    try {
+        dialogActive = !!(await assistantSessions.getActive(user.id));
+    } catch (e: any) {
+        console.warn('[DIALOG] session store read failed, falling back to idle:', e?.message);
+    }
+    if (dialogActive && (!assistantAvailable || legacyState)) {
+        // kill switch / beta revoked / a wizard started: leave the dialog
+        await assistantSessions.exit(user.id).catch(() => {});
+        dialogActive = false;
     }
 
-    assistantQuestionTimeout[user.id] = setTimeout(async () => {
-        if (userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
-            userStates[user.id] = '';
-            try {
-                await bot.telegram.sendMessage(user.telegram_id.toString(), ASSISTANT_SCREENS.ASK_MODE.timeoutNotice);
-            } catch (err: any) {
-                console.error('[Assistant Timeout notice error]:', err.message);
-            }
-        }
-    }, 10 * 60 * 1000);
-
-    return ctx.reply(ASSISTANT_SCREENS.ASK_MODE.prompt, { parse_mode: 'Markdown' });
+    const route = routeFreeFormMessage({ legacyState, dialogActive, assistantAvailable, text });
+    if (route === 'ASSISTANT') {
+        await handleAssistantQuestionMessage(ctx, user, text);
+        return 'HANDLED';
+    }
+    if (route === 'CLARIFY') {
+        const nonce = crypto.randomBytes(6).toString('hex');
+        pendingClarifications.create(user.id, text, source, nonce);
+        const d = DIALOG_TEXTS[lang];
+        await ctx.reply(d.clarifyText, Markup.inlineKeyboard([
+            [Markup.button.callback(d.clarifyAsk, `ast_clar_ask:${nonce}`)],
+            [Markup.button.callback(d.clarifyLog, `ast_clar_log:${nonce}`)],
+        ]));
+        return 'HANDLED';
+    }
+    return 'CONTINUE';
 }
 
 async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: string) {
-    if (assistantQuestionTimeout[user.id]) {
-        clearTimeout(assistantQuestionTimeout[user.id]);
-        delete assistantQuestionTimeout[user.id];
-    }
-    // One message = one question. Immediately reset to normal logging mode
-    userStates[user.id] = '';
+    // Messages of one user are processed strictly one after another (no cross-routing, no lost questions).
+    return userQueue.run(user.id, () => handleAssistantQuestionMessageInner(ctx, user, queryText));
+}
 
+async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryText: string) {
     // Server-side kill-switch & beta check (DEV-002A.1)
     if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
 
     const lang = ctx.state.lang || 'ru';
+    const dlg: 'ru' | 'en' = lang === 'en' ? 'en' : 'ru';
+    // Keep the dialog alive (rolling TTL) — also re-creates it if it expired while this message waited in the queue
+    try {
+        if (!(await assistantSessions.touch(user.id))) {
+            await assistantSessions.enter(user.id);
+            await assistantSessions.touch(user.id);
+        }
+    } catch (e: any) {
+        console.warn('[DIALOG] session touch failed:', e?.message);
+    }
     await ctx.sendChatAction('typing');
 
     try {
@@ -3395,7 +3490,6 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
         }
 
         const buttons: any[][] = [];
-        buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.askMore, 'ast_ask_more')]);
 
         // Never attach sources button when assistant fell back / refused (DEV-002A.1 / U1 fix)
         if (!result.isFallback && result.usedCardIds && result.usedCardIds.length > 0 && result.messageId) {
@@ -3405,6 +3499,7 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
         if (result.messageId) {
             buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.feedbackInaccurate, `ast_feedback_${result.messageId}`)]);
         }
+        buttons.push([Markup.button.callback(DIALOG_TEXTS[dlg].exit, 'ast_exit')]);
 
         const safeReplyText = result.message.length > 4000
             ? `${result.message.slice(0, 3997)}...`
@@ -3427,6 +3522,8 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
                 throw mdErr;
             }
         }
+        // renew TTL from the moment the answer was delivered
+        await assistantSessions.touch(user.id).catch(() => {});
     } catch (e: any) {
         console.error('[handleAssistantQuestionMessage] error:', e);
         const errType = e?.name || e?.constructor?.name || (e?.message ? e.message.split('\n')[0] : 'UnknownError');
@@ -3438,10 +3535,39 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
         await ctx.reply(lang === 'en'
             ? 'An error occurred while preparing your answer. Please try again in a few moments.'
             : 'Произошла ошибка при подготовке ответа. Пожалуйста, попробуйте ещё раз через минуту.');
-    } finally {
-        userStates[user.id] = '';
     }
 }
+
+bot.action('ast_exit', async (ctx: any) => {
+    const user = ctx.state?.user;
+    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
+    if (!user) return ctx.answerCbQuery().catch(() => {});
+    pendingClarifications.clear(user.id);
+    const was = await assistantSessions.exit(user.id).catch(() => null);
+    if (!was) {
+        // stale / repeated tap: idempotent, no duplicate message
+        return ctx.answerCbQuery(lang === 'en' ? 'Already in diary mode' : 'Вы уже в режиме дневника').catch(() => {});
+    }
+    await ctx.answerCbQuery().catch(() => {});
+    return ctx.reply(DIALOG_TEXTS[lang].exitNotice);
+});
+
+bot.action(/^ast_clar_(ask|log):([a-f0-9]+)$/, async (ctx: any) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const user = ctx.state?.user;
+    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
+    if (!user) return;
+    const kind = ctx.match[1] as 'ask' | 'log';
+    const pending = pendingClarifications.consume(user.id, ctx.match[2]);
+    await ctx.editMessageReplyMarkup(undefined).catch(() => {}); // buttons are one-shot
+    if (!pending) return ctx.reply(DIALOG_TEXTS[lang].clarifyStale);
+    if (kind === 'ask') {
+        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
+        await assistantSessions.enter(user.id);
+        return handleAssistantQuestionMessage(ctx, user, pending.text);
+    }
+    return processTextAsLog(ctx, user, pending.text, lang);
+});
 
 bot.action('menu_ask_assistant', async (ctx: any) => {
     await ctx.answerCbQuery();
@@ -3583,7 +3709,7 @@ bot.action('ast_ask_more', async (ctx: any) => {
         await ctx.answerCbQuery().catch(() => {});
         const user = ctx.state.user;
         if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
-        enterAssistantQuestionMode(ctx, user);
+        await enterAssistantQuestionMode(ctx, user);
     } catch (err: any) {
         console.error('[ast_ask_more error]:', err);
         const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');

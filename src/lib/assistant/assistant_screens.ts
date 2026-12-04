@@ -86,7 +86,8 @@ export const ASSISTANT_SCREENS = {
     timeoutNotice: `Режим вопроса ассистенту завершён по таймауту. Бот снова в обычном режиме записи питания и активности.`,
     missingCardResponse: `В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛`,
     buttons: {
-      askMore: '💬 Спросить ещё',
+      exit: '🚪 Выйти в дневник',
+      askMore: '💬 Спросить ещё', // legacy: kept only so stale buttons from old messages keep working
       details: '📖 Подробнее',
       feedbackInaccurate: '⚠️ Ответ неточный'
     },
@@ -94,3 +95,29 @@ export const ASSISTANT_SCREENS = {
   }
 };
 
+
+/**
+ * UX-003.1 — dialog-mode texts (RU/EN). The dialog stays active for a rolling 15 minutes of inactivity.
+ */
+export const DIALOG_TEXTS = {
+  ru: {
+    prompt: `💬 **Режим диалога с ассистентом**\n\nПишите или наговаривайте голосом любые вопросы о питании, сне, активности, самочувствии или результатах тестов — диалог продолжится без повторного нажатия кнопки.\n\n*Режим завершится автоматически после 15 минут без сообщений. Чтобы вернуться к записи еды, воды и показателей, нажмите «🚪 Выйти в дневник».*`,
+    exit: '🚪 Выйти в дневник',
+    exitNotice: 'Вы вышли из режима ассистента. Снова можно записывать еду, воду и показатели 📝',
+    clarifyText: 'Похоже, это вопрос. Что с ним сделать?',
+    clarifyAsk: '💬 Спросить ассистента',
+    clarifyLog: '📝 Записать в дневник',
+    clarifyStale: 'Этот запрос уже неактуален. Отправьте сообщение ещё раз.',
+    clarifyAskNeedsSetup: 'Сначала нужно завершить короткую настройку ассистента. После этого отправьте вопрос ещё раз.',
+  },
+  en: {
+    prompt: `💬 **Assistant dialog mode**\n\nType or send voice messages with any question about nutrition, sleep, activity, well-being or test results — the dialog continues without pressing a button again.\n\n*The mode ends automatically after 15 minutes of inactivity. To go back to logging food, water and metrics, tap “🚪 Back to diary”.*`,
+    exit: '🚪 Back to diary',
+    exitNotice: 'You left assistant mode. You can log food, water and metrics again 📝',
+    clarifyText: 'This looks like a question. What should I do with it?',
+    clarifyAsk: '💬 Ask the assistant',
+    clarifyLog: '📝 Log to diary',
+    clarifyStale: 'This request is no longer valid. Please send the message again.',
+    clarifyAskNeedsSetup: 'Please finish the short assistant setup first, then send your question again.',
+  },
+} as const;
