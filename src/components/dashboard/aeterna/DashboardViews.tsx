@@ -792,14 +792,14 @@ export default function DashboardViews({ profile, testResults, healthData, bioma
                 <div className="flex gap-12">
                     <div className="text-center md:text-left">
                         <p className="text-[10px] uppercase opacity-50 mb-1">Биологический возраст</p>
-                        <p className="text-3xl font-light tracking-tight"><span className={`font-bold ${accentColor}`}>{healthData?.biological_age_calc || 40}</span> <span className="text-sm opacity-40">/ {healthData?.biological_age_actual || 44}</span></p>
+                        <p className="text-3xl font-light tracking-tight"><span className={`font-bold ${accentColor}`}>{healthData?.biological_age_calc ?? '—'}</span> <span className="text-sm opacity-40">/ {healthData?.biological_age_actual ?? '—'}</span></p>
                     </div>
                     <div className="text-center md:text-left">
                         <p className="text-[10px] uppercase opacity-50 mb-1">Longevity Index</p>
                         <div className="flex items-center gap-3">
-                            <p className="text-3xl font-bold">{healthData?.longevity_score || 88}<span className="text-base font-medium opacity-50">%</span></p>
+                            <p className="text-3xl font-bold">{healthData?.longevity_score !== null && healthData?.longevity_score !== undefined ? `${healthData.longevity_score}%` : '—'}</p>
                             <div className="w-12 h-2 dark:bg-slate-700 bg-brand-sage/30 rounded-full overflow-hidden">
-                                <div className={`h-full ${accentBg}`} style={{ width: `${healthData?.longevity_score || 88}%` }}></div>
+                                <div className={`h-full ${accentBg}`} style={{ width: `${healthData?.longevity_score ?? 0}%` }}></div>
                             </div>
                         </div>
                     </div>
@@ -973,7 +973,7 @@ export default function DashboardViews({ profile, testResults, healthData, bioma
                                     <h3 className="font-semibold dark:text-slate-300 text-brand-text">Метаболический фитнес</h3>
                                     <div className="text-right">
                                         <p className="text-xs opacity-50">VO2 MAX</p>
-                                        <p className={`text-xl font-bold ${accentColor}`}>{healthData?.vo2_max || 52.4}</p>
+                                        <p className={`text-xl font-bold ${accentColor}`}>{healthData?.vo2_max ?? '—'}</p>
                                     </div>
                                 </div>
                                 <div className="h-40 mb-4">

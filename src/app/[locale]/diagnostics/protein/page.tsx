@@ -743,10 +743,10 @@ export default function ProteinCalculatorPage() {
                                         entryPoint="protein_calculator_result"
                                         context={{
                                             testType: 'protein',
-                                            score: Math.round((result.gramsLow + result.gramsHigh) / 2),
+                                            score: Math.round(((result.gramsLow ?? 0) + (result.gramsHigh ?? 0)) / 2),
                                             interpretation: isRu
-                                                ? `${result.gramsLow}–${result.gramsHigh} г белка в день`
-                                                : `${result.gramsLow}–${result.gramsHigh} g protein/day`,
+                                                ? `${result.gramsLow ?? 0}–${result.gramsHigh ?? 0} г белка в день`
+                                                : `${result.gramsLow ?? 0}–${result.gramsHigh ?? 0} g protein/day`,
                                             goal,
                                             activity,
                                             mealsPerDay: result.mealsPerDay || 3,

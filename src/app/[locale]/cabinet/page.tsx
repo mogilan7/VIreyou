@@ -1,4 +1,5 @@
 import React from 'react';
+import { redirect } from 'next/navigation';
 import Sidebar from "@/components/dashboard/Sidebar";
 import DashboardViews from "@/components/dashboard/aeterna/DashboardViews";
 import { createClient } from '@/utils/supabase/server';
@@ -8,146 +9,144 @@ import { createOneTimeTelegramLinkUrl } from '@/lib/auth/telegramLinkToken';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+export default async function ClientDashboardPage({ params }: { params: Promise<{ locale: string }> }) {
+    const { locale } = await params;
+    const isRu = locale !== 'en';
 
-export default async function ClientDashboardPage() {
     try {
         const supabase = await createClient();
         const { data: { user }, error: authError } = await supabase.auth.getUser();
 
-        if (authError) {
-            console.error('Auth error:', authError);
-            // Handle unauthorized - maybe redirect to login instead of crashing
+        if (authError || !user) {
+            redirect(`/${locale}/login`);
         }
 
-        const userId = user?.id || '00000000-0000-0000-0000-000000000000';
-        const isDemo = userId === '00000000-0000-0000-0000-000000000000';
+        const userId = user.id;
 
-        // 1. Fetch Supabase Profile & Results
+        // 1. Fetch authenticated user's profile & test results strictly scoped to user.id
         const [{ data: sbProfile, error: profileErr }, { data: sbResults, error: resultsErr }] = await Promise.all([
             supabase.from('profiles').select('full_name').eq('id', userId).maybeSingle(),
             supabase.from('test_results').select('*').eq('user_id', userId).order('created_at', { ascending: false })
         ]);
 
-        if (profileErr) console.warn('Profile fetch warning:', profileErr);
-        if (resultsErr) console.warn('Results fetch warning:', resultsErr);
+        if (profileErr) console.warn('[cabinet] Profile fetch warning:', profileErr.message);
+        if (resultsErr) console.warn('[cabinet] Results fetch warning:', resultsErr.message);
 
-
-        // 3. Fetch from Prisma
+        // 2. Fetch real Prisma relations using exact schema.prisma PascalCase names (UX-003.6)
         let dbUser = null;
+        let dbLoadError = false;
         try {
             dbUser = await prisma.user.findUnique({
                 where: { id: userId },
                 include: {
-                    healthData: true,
-                    biomarker_results: {
+                    HealthData: true,
+                    BiomarkerResult: {
                         orderBy: { recorded_at: 'desc' }
                     },
-                    accessPermissions: {
+                    AccessPermission: {
                         include: {
-                            test: true
+                            Test: true
                         }
                     },
-                    nutritionLogs: true,
-                    sleepLogs: true,
-                    activityLogs: true,
-                    habitLogs: true,
-                    hydrationLogs: true
+                    NutritionLog: { orderBy: { created_at: 'desc' }, take: 30 },
+                    SleepLog: { orderBy: { created_at: 'desc' }, take: 30 },
+                    ActivityLog: { orderBy: { created_at: 'desc' }, take: 30 },
+                    HabitLog: { orderBy: { created_at: 'desc' }, take: 30 },
+                    HydrationLog: { orderBy: { created_at: 'desc' }, take: 30 }
                 }
             });
         } catch (prismaErr) {
-            console.error('Prisma fetch error:', prismaErr);
-            // Don't crash the whole page if Prisma fails (e.g. DB connection issues)
+            console.error('[cabinet] Prisma fetch error:', prismaErr);
+            dbLoadError = true;
         }
 
-        // 2. Resolve Profile Name
-        const resolvedName = sbProfile?.full_name ||
-            user?.user_metadata?.full_name ||
+        // Never silently show fabricated demo metrics when DB fails for an authenticated user
+        if (dbLoadError && !sbResults) {
+            return (
+                <div className="min-h-screen font-sans flex transition-colors duration-300">
+                    <Sidebar role="client" profileName={sbProfile?.full_name || user.user_metadata?.full_name || (isRu ? 'Пользователь' : 'User')} />
+                    <main className="flex-1 w-full lg:ml-64 p-6 md:p-10 pt-24 lg:pt-10 flex items-center justify-center">
+                        <div className="max-w-md w-full bg-white p-8 rounded-2xl shadow-sm border border-red-200 text-center space-y-4">
+                            <h1 className="text-xl font-bold text-red-700">
+                                {isRu ? 'Не удалось загрузить данные кабинета' : 'Unable to Load Cabinet Data'}
+                            </h1>
+                            <p className="text-sm text-slate-600">
+                                {isRu
+                                    ? 'Временная ошибка подключения к базе данных. Ваши данные в безопасности — попробуйте обновить страницу.'
+                                    : 'Temporary database connection error. Your data is safe — please refresh the page.'}
+                            </p>
+                            <a
+                                href={`/${locale}/cabinet`}
+                                className="inline-block w-full bg-[#1B3B2B] text-white py-3 rounded-xl font-semibold text-sm hover:bg-[#132B1F]"
+                            >
+                                {isRu ? 'Обновить страницу' : 'Reload Page'}
+                            </a>
+                        </div>
+                    </main>
+                </div>
+            );
+        }
+
+        const resolvedName =
+            sbProfile?.full_name ||
+            user.user_metadata?.full_name ||
             dbUser?.full_name ||
-            'Пользователь';
+            (isRu ? 'Пользователь' : 'User');
 
-
-        let profile = {
+        const profile = {
             full_name: resolvedName,
             id: userId,
-            email: user?.email // Added to support admin-only features
+            email: user.email
         };
 
-        // 4. Resolve Health Data
-        let healthData = (dbUser as any)?.healthData || {
-            longevity_score: 88,
-            biological_age_actual: 44,
-            biological_age_calc: 40,
-            glucose: 4.8,
-            ferritin: 112,
-            cortisol: 540,
-            vitamin_d3: 68,
-            insulin: 4.2,
-            ldl_cholesterol: 2.1,
-            crp: 0.4,
-            homocysteine: 7.2,
-            vo2_max: 52.4,
-            nutrient_density_pct: 92,
-            fasting_window: "16:8"
-        };
+        // Real HealthData only (null/empty state when user has no HealthData row yet — NEVER demo numbers!)
+        const healthData = dbUser?.HealthData
+            ? { ...dbUser.HealthData }
+            : {
+                longevity_score: null,
+                biological_age_actual: null,
+                biological_age_calc: null,
+                glucose: null,
+                ferritin: null,
+                cortisol: null,
+                vitamin_d3: null,
+                insulin: null,
+                ldl_cholesterol: null,
+                crp: null,
+                homocysteine: null,
+                vo2_max: null,
+                nutrient_density_pct: null,
+                fasting_window: null
+            };
 
-        const latestBioAgeResult = sbResults?.find(r => r.test_type === 'bio-age');
-        if (latestBioAgeResult && latestBioAgeResult.score) {
-            healthData.biological_age_calc = latestBioAgeResult.score;
+        const latestBioAgeResult = sbResults?.find((r) => r.test_type === 'bio-age' || r.test_type === 'systemic-bio-age');
+        if (latestBioAgeResult && latestBioAgeResult.score !== null && latestBioAgeResult.score !== undefined) {
+            (healthData as any).biological_age_calc = Number(latestBioAgeResult.score);
         }
 
-        const biomarkerResults = (dbUser as any)?.biomarker_results || [];
+        const biomarkerResults = dbUser?.BiomarkerResult || [];
 
-        // 5. Build Test Results
-        const coreTestIds = ['mini-cog', 'score', 'nicotine', 'alcohol', 'insomnia', 'circadian', 'sarc-f', 'energy', 'bio-age'];
-        const demoData: Record<string, { score: number, interpretation: string }> = {
-            'mini-cog': { score: 5, interpretation: 'Когнитивные функции в норме' },
-            'score': { score: 2, interpretation: 'Умеренный риск ССЗ' },
-            'nicotine': { score: 0, interpretation: 'Зависимость отсутствует' },
-            'alcohol': { score: 4, interpretation: 'Низкий риск потребления алкоголя' },
-            'insomnia': { score: 5, interpretation: 'Отсутствие клинически значимой бессонницы' },
-            'circadian': { score: 1, interpretation: 'Тип: Жаворонок' },
-            'sarc-f': { score: 0, interpretation: 'Риск саркопении отсутствует' },
-            'energy': { score: 2400, interpretation: 'Базовый метаболизм' },
-            'bio-age': { score: 40, interpretation: 'Соответствует паспорту' }
-        };
+        // Real test results only (empty array when user has not completed tests yet — NEVER demo scores!)
+        const testResults: any[] = (sbResults || []).map((r) => ({
+            id: r.id,
+            test_type: r.test_type,
+            score: r.score,
+            interpretation: r.interpretation,
+            rawData: r.raw_data || r.rawData,
+            created_at: r.created_at
+        }));
 
-        let testResults: any[] = [];
-
-        if (sbResults && sbResults.length > 0) {
-            testResults = sbResults.map(r => ({
-                test_type: r.test_type,
-                score: r.score,
-                interpretation: r.interpretation,
-                rawData: r.raw_data || r.rawData,
-                created_at: r.created_at
-            }));
-
-            if (dbUser && (dbUser as any).accessPermissions.length > 0) {
-                (dbUser as any).accessPermissions.forEach((ap: any) => {
-                    if (!testResults.find(tr => tr.test_type === ap.test_id)) {
-                        testResults.push({
-                            test_type: ap.test_id,
-                            score: null,
-                            interpretation: ap.test.description || 'Нет данных'
-                        });
-                    }
-                });
+        // Append specialist-granted tests without fabricating demo scores
+        if (dbUser?.AccessPermission && dbUser.AccessPermission.length > 0) {
+            for (const ap of dbUser.AccessPermission) {
+                if (!testResults.find((tr) => tr.test_type === ap.test_id)) {
+                    testResults.push({
+                        test_type: ap.test_id,
+                        score: null,
+                        interpretation: ap.Test?.description || (isRu ? 'Доступ открыт специалистом — тест ещё не пройден' : 'Granted by specialist — not completed yet')
+                    });
+                }
             }
-        } else if (dbUser && (dbUser as any).accessPermissions.length > 0) {
-            testResults = (dbUser as any).accessPermissions.map((ap: any) => {
-                const demo = demoData[ap.test_id] || { score: null, interpretation: ap.test.description || 'Нет данных' };
-                return {
-                    test_type: ap.test_id,
-                    score: demo.score,
-                    interpretation: demo.interpretation
-                };
-            });
-        } else {
-            testResults = coreTestIds.map(id => ({
-                test_type: id === 'alcohol' ? 'RU-AUDIT' : id,
-                score: demoData[id].score,
-                interpretation: demoData[id].interpretation
-            }));
         }
 
         let telegramLinkUrl: string | null = null;
@@ -155,7 +154,7 @@ export default async function ClientDashboardPage() {
             try {
                 telegramLinkUrl = await createOneTimeTelegramLinkUrl(dbUser.id);
             } catch (linkErr) {
-                console.error('Failed to generate one-time Telegram link URL:', linkErr);
+                console.error('[cabinet] Failed to generate one-time Telegram link URL:', linkErr);
             }
         }
 
@@ -164,6 +163,14 @@ export default async function ClientDashboardPage() {
                 <Sidebar role="client" profileName={profile.full_name} />
 
                 <main className="flex-1 w-full lg:ml-64 p-4 md:p-8 overflow-x-hidden pt-24 lg:pt-8">
+                    {dbLoadError && (
+                        <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                            {isRu
+                                ? 'Часть расширенных показателей временно не загрузилась. Отображаются доступные реальные записи.'
+                                : 'Some extended metrics failed to load temporarily. Showing available real records.'}
+                        </div>
+                    )}
+
                     {dbUser && !dbUser.telegram_id && telegramLinkUrl && (
                         <div className="mb-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between shadow-sm">
                             <div className="flex items-center mb-4 sm:mb-0">
@@ -173,58 +180,57 @@ export default async function ClientDashboardPage() {
                                     </svg>
                                 </div>
                                 <div>
-                                    <h3 className="text-sm font-bold text-gray-800">Подключите Telegram</h3>
-                                    <p className="text-xs text-gray-600">Получайте уведомления и управляйте планом прямо в мессенджере.</p>
+                                    <h3 className="text-sm font-bold text-gray-800">{isRu ? 'Подключите Telegram' : 'Connect Telegram'}</h3>
+                                    <p className="text-xs text-gray-600">{isRu ? 'Получайте уведомления и ведите дневник образа жизни в мессенджере.' : 'Receive notifications and track your lifestyle diary in Telegram.'}</p>
                                 </div>
                             </div>
-                            <a 
-                                href={telegramLinkUrl} 
+                            <a
+                                href={telegramLinkUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="whitespace-nowrap px-4 py-2 bg-[#0088cc] hover:bg-[#0077b5] text-white text-sm font-semibold rounded-lg transition-colors"
                             >
-                                Подключить Telegram
+                                {isRu ? 'Подключить Telegram' : 'Connect Telegram'}
                             </a>
                         </div>
                     )}
+
                     <DashboardViews
                         profile={profile}
                         testResults={testResults}
                         healthData={healthData}
                         biomarkerResults={biomarkerResults}
-                        nutritionLogs={(dbUser as any)?.nutritionLogs || []}
-                        sleepLogs={(dbUser as any)?.sleepLogs || []}
-                        activityLogs={(dbUser as any)?.activityLogs || []}
-                        habitLogs={(dbUser as any)?.habitLogs || []}
-                        hydrationLogs={(dbUser as any)?.hydrationLogs || []}
+                        nutritionLogs={dbUser?.NutritionLog || []}
+                        sleepLogs={dbUser?.SleepLog || []}
+                        activityLogs={dbUser?.ActivityLog || []}
+                        habitLogs={dbUser?.HabitLog || []}
+                        hydrationLogs={dbUser?.HydrationLog || []}
                         user={dbUser}
                     />
                 </main>
             </div>
         );
     } catch (err: any) {
-        console.error('Fatal Dashboard Error:', err);
+        // Re-throw Next.js redirect errors cleanly
+        if (err?.digest?.startsWith?.('NEXT_REDIRECT')) throw err;
+        console.error('[cabinet] Fatal Dashboard Error:', err);
         return (
             <div className="min-h-screen flex items-center justify-center p-4">
-                <div className="max-w-md w-full bg-white p-8 rounded-xl shadow-lg border border-red-100">
-                    <h1 className="text-2xl font-bold text-red-600 mb-4">Ошибка загрузки кабинета</h1>
-                    <p className="text-gray-600 mb-6">
-                        Произошла ошибка при загрузке данных. Это может быть связано с настройками подключения или временными техническими работами.
+                <div className="max-w-md w-full bg-white p-8 rounded-2xl shadow-lg border border-red-100 text-center space-y-4">
+                    <h1 className="text-2xl font-bold text-red-600">
+                        {isRu ? 'Ошибка загрузки кабинета' : 'Cabinet Load Error'}
+                    </h1>
+                    <p className="text-sm text-gray-600">
+                        {isRu
+                            ? 'Произошла временная ошибка при загрузке данных. Пожалуйста, обновите страницу.'
+                            : 'A temporary error occurred while loading your data. Please reload the page.'}
                     </p>
-                    <div className="bg-red-50 p-4 rounded-lg mb-6 overflow-auto max-h-40">
-                        <code className="text-sm text-red-800 break-all">
-                            {err.message || 'Unknown server error'}
-                        </code>
-                    </div>
-                    <button
-                        onClick={() => window.location.reload()}
-                        className="w-full bg-brand-primary text-white py-3 rounded-lg font-medium hover:bg-brand-primary/90 transition-all font-sans"
+                    <a
+                        href={`/${locale}/cabinet`}
+                        className="inline-block w-full bg-[#1B3B2B] text-white py-3 rounded-xl font-semibold text-sm hover:bg-[#132B1F]"
                     >
-                        Попробовать снова
-                    </button>
-                    <p className="mt-4 text-xs text-center text-gray-400">
-                        ID ошибки: {Math.random().toString(36).substring(7)}
-                    </p>
+                        {isRu ? 'Попробовать снова' : 'Try Again'}
+                    </a>
                 </div>
             </div>
         );
