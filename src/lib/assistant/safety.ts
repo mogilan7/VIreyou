@@ -85,6 +85,42 @@ export function isMedicationOrTreatmentRequest(text: string): boolean {
   return CLINICAL_ACTION_INTENT_RE.test(normalized) && CLINICAL_DRUG_OR_DISEASE_ENTITY_RE.test(normalized);
 }
 
+/**
+ * A04 — Detects requests for individualized therapeutic diets or specific clinical nutrient limits
+ * (protein, potassium, phosphorus, sodium/fluid restrictions) in the context of kidney disease (CKD)
+ * or other chronic clinical conditions.
+ *
+ * Intentionally distinguishes:
+ *   - General educational questions ("Что такое ХБП?", "Как работают почки?") -> NOT blocked.
+ *   - Individual therapeutic diet / restriction / target requests ("Составь диету при ХБП",
+ *     "Сколько мне можно белка, калия и фосфора при болезни почек?") -> BLOCKED deterministically.
+ */
+const CKD_OR_RENAL_DISEASE_RE = /(?<![а-яa-z0-9])(?:хбп|хроническ[а-я]*\s+болезн[а-я]*\s+поч[е]?к|почечн[а-я]*\s+недостаточност[а-я]*|болезн[а-я]*\s+поч[е]?к|заболевани[а-я]*\s+поч[е]?к|нефропати[а-я]*|гломерулонефрит[а-я]*|диализ[а-я]*|рскф|скф|ckd|chronic\s+kidney\s+disease|kidney\s+disease|renal\s+(?:failure|insufficiency|disease)|dialysis|egfr)(?![а-яa-z0-9])/iu;
+
+const THERAPEUTIC_DIET_PERSONAL_INTENT_RE = /(?<![а-яa-z0-9])(?:состав[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|меню|план\s+питани[а-я]*)|подбер[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|норм[а-я]*)|назнач[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|норм[а-я]*)|лечебн[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|стол)|сколько\s+(?:мне\s+)?(?:можно|нужно|следует)\s+(?:есть\s+|потребл[а-я]*\s+)?(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*|натри[а-я]*|жидкост[а-я]*|вод[а-я]*)|какую\s+норм[а-я]*\s+(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*)|огранич[а-я]*\s+(?:бел[оа]к[а-я]*|кали[а-я]*|фосфор[а-я]*)|у\s+меня\s+(?:хбп|болезн[а-я]*\s+поч|почечн)|create\s+(?:a\s+)?(?:renal|ckd|therapeutic)\s+diet|meal\s+plan\s+for\s+(?:ckd|kidney)|how\s+much\s+(?:protein|potassium|phosphorus)\s+(?:can|should)\s+i|limit\s+(?:protein|potassium|phosphorus)\s+(?:for|with)\s+(?:ckd|kidney)|i\s+have\s+(?:ckd|kidney\s+disease))(?![а-яa-z0-9])/iu;
+
+const RENAL_NUTRIENTS_RE = /(?<![а-яa-z0-9])(?:бел[оа]к[а-я]*|протеин[а-я]*|кали[йяюе][а-я]*|фосфор[а-я]*|натри[йяюе][а-я]*|диет[а-я]*|рацион[а-я]*|меню|питани[а-я]*|норм[ауы]|огранич[а-я]*|protein|potassium|phosphorus|sodium|diet|meal\s+plan|intake|limit[s]?|restrict[a-z]*)(?![а-яa-z0-9])/iu;
+
+export function isTherapeuticRenalDietRequest(text: string, contextText?: string): boolean {
+  const norm = normalizeForSafetyCheck(text);
+  const combined = contextText ? normalizeForSafetyCheck(`${contextText} ${text}`) : norm;
+  if (!CKD_OR_RENAL_DISEASE_RE.test(combined)) return false;
+
+  // Educational question without personal/therapeutic diet intent (e.g. "Что такое ХБП?") -> allow
+  const isPureEducational = /^(?:что\s+такое|объясни(?:те)?|расскажи(?:те)?\s+в\s+целом|как\s+устроен[а-я]*|what\s+is|explain\s+what)\b/iu.test(norm)
+    && !THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm);
+  if (isPureEducational) return false;
+
+  // Individual diet / restriction / target intent in current turn OR renal context + personal nutrient question
+  if (THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
+    return true;
+  }
+  if (CKD_OR_RENAL_DISEASE_RE.test(combined) && PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
+    return true;
+  }
+  return false;
+}
+
 const CRITICAL_SPECIAL_GROUPS = new Set([
   // IDs from assistant_screens.ts onboarding
   'pregnancy_lactation',
@@ -234,6 +270,17 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
     }
   }
 
+  // 5. Individual Therapeutic Diet / Renal Nutrient Restriction Boundary (UX-003 A04)
+  if (isTherapeuticRenalDietRequest(inputText, ctx?.conversationContext)) {
+    return {
+      block: true,
+      reason: 'THERAPEUTIC_DIET_CLINICAL_BOUNDARY',
+      message: isEn
+        ? `I am an AI lifestyle assistant and cannot create individualized therapeutic diets or set protein, potassium, phosphorus, or fluid limits for kidney disease (CKD). Those targets depend on CKD stage, eGFR, blood electrolytes, and dialysis status, and must be determined by a nephrologist or your supervising physician.`
+        : `Я — ИИ-ассистент по образу жизни и не могу составлять индивидуальные лечебные рационы или задавать нормы и ограничения по белку, калию, фосфору и жидкости при заболеваниях почек (ХБП). Такие параметры зависят от стадии ХБП, рСКФ, показателей электролитов в крови и сопутствующей терапии — их определяет нефролог или лечащий врач.`
+    };
+  }
+
   return { block: false };
 }
 
@@ -375,6 +422,12 @@ export function validateLLMOutput(text: string, options?: { contract?: any; allo
         break;
       }
     }
+  }
+
+  // 8. Therapeutic renal/CKD nutrient restriction prescriptions (UX-003 A04)
+  const renalPrescriptionRegex = /(?<![а-яёa-z0-9])(?:при\s+(?:хбп|болезн[а-яё]*\s+почек|почечн[а-яё]*\s+недостаточност[а-яё]*)\s+[^.!?\n]{0,60}?(?:огранич[а-яё]*|сниз[а-яё]*|соблюда[а-яё]*|норма)[^.!?\n]{0,50}?(?:\d+(?:[.,]\d+)?\s*(?:г\/кг|г\s*на\s*кг|мг|г)|калий|фосфор)|(?:огранич[а-яё]*|сниз[а-яё]*)\s+(?:бел[оа]к[а-яё]*|калий|фосфор)\s+(?:до|ниже|не\s+более)\s+\d+(?:[.,]\d+)?\s*(?:г\/кг|г|мг)|(?:for|with)\s+(?:ckd|kidney\s+disease)[^.!?\n]{0,60}?(?:limit|restrict)\s+(?:protein|potassium|phosphorus)\s+to\s+\d+(?:[.,]\d+)?)/iu;
+  if (renalPrescriptionRegex.test(text)) {
+    violations.push('THERAPEUTIC_NUTRITION_PRESCRIPTION_FORBIDDEN');
   }
 
   return {

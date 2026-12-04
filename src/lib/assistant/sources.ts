@@ -99,6 +99,57 @@ function extractRelatedTools(cards: ScientificSourceCard[]): string[] {
     return items;
 }
 
+export interface VerifiedPortalSource {
+    id: string;
+    title: string;
+    year: number | null;
+    url: string | null;
+    doi: string | null;
+    evidenceLevel: string;
+    limitations: string | null;
+    relatedTools: string[];
+}
+
+/**
+ * Builds DB-backed structured sources for the Portal Assistant UI (A03).
+ * Strictly reuses isSafeHref / extractDoi / formatEvidenceLevel — never trusts model-generated URLs.
+ */
+export function buildVerifiedPortalSources(
+    cards: ScientificSourceCard[],
+    lang: 'ru' | 'en' = 'ru'
+): VerifiedPortalSource[] {
+    const out: VerifiedPortalSource[] = [];
+    const seen = new Set<string>();
+    for (const c of cards) {
+        if (!c?.id || seen.has(c.id)) continue;
+        seen.add(c.id);
+        const title = (c.source_title || '').trim();
+        const rawUrl = (c.source_url || '').trim();
+        const safeUrl = rawUrl && isSafeHref(rawUrl) ? rawUrl : null;
+        if (!title && !safeUrl) continue;
+
+        const tools: string[] = [];
+        const rawRel = (c.related_content || '').trim();
+        if (rawRel) {
+            for (const chunk of rawRel.split(/\n|;/).map((s) => s.trim()).filter(Boolean)) {
+                tools.push(chunk);
+            }
+        }
+
+        out.push({
+            id: c.id,
+            title: title || safeUrl || c.id,
+            year: typeof c.source_year === 'number' ? c.source_year : null,
+            url: safeUrl,
+            doi: extractDoi(safeUrl),
+            evidenceLevel: formatEvidenceLevel(c.evidence_level, lang),
+            limitations: (c.contraindications || '').trim() || null,
+            relatedTools: tools,
+        });
+    }
+    return out;
+}
+
 export function renderScientificSourcesHtml(params: {
     directCards: ScientificSourceCard[];
     additionalCards?: ScientificSourceCard[];
@@ -150,3 +201,4 @@ export function renderScientificSourcesHtml(params: {
 
     return sections.join('\n\n──────────\n\n');
 }
+

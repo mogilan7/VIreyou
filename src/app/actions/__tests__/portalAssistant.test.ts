@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const mockGetUser = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockTestResultFindFirst = vi.fn();
+const mockKnowledgeCardFindMany = vi.fn();
 const mockSendMessage = vi.fn();
 const mockStartChat = vi.fn();
 
@@ -16,6 +17,7 @@ vi.mock('@/lib/prisma', () => ({
     default: {
         user: { findUnique: (...a: any[]) => mockUserFindUnique(...a) },
         test_results: { findFirst: (...a: any[]) => mockTestResultFindFirst(...a) },
+        knowledgeCard: { findMany: (...a: any[]) => mockKnowledgeCardFindMany(...a) },
     },
 }));
 
@@ -39,6 +41,7 @@ vi.mock('@/lib/rateLimit', () => ({
 }));
 
 import { talkToAssistant, getPortalAssistantAccess } from '../assistant-action';
+import { isSafeHref } from '@/lib/assistant/safeLink';
 
 describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampering, PII strip, and kill-switch', () => {
     const OLD_ENV = { ...process.env };
@@ -47,8 +50,21 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         vi.clearAllMocks();
         process.env.FEATURE_PORTAL_ASSISTANT = 'true';
         mockGetUser.mockResolvedValue({ data: { user: { id: 'beta-user-1' } } });
-        mockUserFindUnique.mockResolvedValue({ assistant_beta: true });
-        mockSendMessage.mockResolvedValue({ response: { text: () => 'Ответ ассистента' } });
+        mockUserFindUnique.mockResolvedValue({ assistant_beta: true, special_groups: [] });
+        mockKnowledgeCardFindMany.mockResolvedValue([
+            {
+                id: 'sci_nutrition_protein_002',
+                domain: 'nutrition_protein',
+                claim: '0,8 г белка на кг веса в день — минимальная норма для здоровых взрослых; для людей старше 65 лет PROT-AGE называет 1,0–1,2 г/кг.',
+                evidence_level: 'guideline',
+                source_title: 'Bauer J. et al. PROT-AGE Study Group, JAMDA, 2013',
+                source_url: 'https://doi.org/10.1016/j.jamda.2013.05.021',
+                source_year: 2013,
+                contraindications: 'Тяжёлая болезнь почек (рСКФ ниже 30, без диализа) — норму белка определяет врач.',
+                related_content: null,
+            },
+        ]);
+        mockSendMessage.mockResolvedValue({ response: { text: () => 'Ответ ассистента\n[NO_MATCHING_CARD]' } });
     });
 
     afterEach(() => {
@@ -172,5 +188,119 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         for (let i = 1; i < history2.length; i++) {
             expect(history2[i].role).not.toBe(history2[i - 1].role);
         }
+    });
+
+    it('A01: blocks javascript:, data:, protocol-relative, and percent/entity-encoded dangerous URLs', () => {
+        expect(isSafeHref('https://doi.org/10.1016/j.jamda.2013.05.021')).toBe(true);
+        expect(isSafeHref('/ru/diagnostics/protein')).toBe(true);
+        expect(isSafeHref('javascript:alert(1)')).toBe(false);
+        expect(isSafeHref('JAVASCRIPT:alert(1)')).toBe(false);
+        expect(isSafeHref('java%73cript:alert(1)')).toBe(false);
+        expect(isSafeHref('%6a%61%76%61%73%63%72%69%70%74:alert(1)')).toBe(false);
+        expect(isSafeHref('&#106;avascript:alert(1)')).toBe(false);
+        expect(isSafeHref('data:text/html,<script>alert(1)</script>')).toBe(false);
+        expect(isSafeHref('//evil.example.com/phish')).toBe(false);
+        expect(isSafeHref('/\\evil.example.com')).toBe(false);
+    });
+
+    it('A03: queries only active+approved+science KnowledgeCards, returns DB-backed sources, strips fabricated DOIs, and handles 0 EN cards honestly', async () => {
+        mockSendMessage.mockResolvedValueOnce({
+            response: {
+                text: () =>
+                    'По проверенной базе VIReYou: 0,8 г/кг — минимальная норма, для 65+ ориентир 1,0–1,2 г/кг.\nСсылка: https://fake-journal.example/123 DOI 10.9999/fake.123\n[USED_CARDS: sci_nutrition_protein_002, sci_nonexistent_999]',
+            },
+        });
+
+        const res = await talkToAssistant(
+            [{ role: 'user', content: 'Сколько белка нужно после 65 лет?' }],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+
+        expect(mockKnowledgeCardFindMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { is_active: true, status: 'approved', layer: 'science', lang: 'ru' },
+            })
+        );
+        expect(res.content).not.toContain('[USED_CARDS');
+        expect(res.content).not.toContain('https://fake-journal.example');
+        expect(res.content).not.toContain('10.9999/fake.123');
+        const sources = (res as any).sources || [];
+        expect(sources).toHaveLength(1);
+        expect(sources[0].id).toBe('sci_nutrition_protein_002');
+        expect(sources[0].doi).toBe('10.1016/j.jamda.2013.05.021');
+
+        // EN with 0 cards: must NOT claim verified EN cards and must return sources=[]
+        mockKnowledgeCardFindMany.mockResolvedValueOnce([]);
+        mockSendMessage.mockResolvedValueOnce({
+            response: { text: () => 'General educational info about protein.\n[NO_MATCHING_CARD]' },
+        });
+        const enRes = await talkToAssistant(
+            [{ role: 'user', content: 'How much protein do I need?' }],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'en' }
+        );
+        const enSysText = mockStartChat.mock.calls[1][0].systemInstruction.parts[0].text;
+        expect(enSysText).toContain('0 verified cards available for lang=en');
+        expect((enRes as any).sources).toEqual([]);
+    });
+
+    it('A04: blocks individual CKD diet & multi-turn renal nutrient limits, allows general educational CKD question, and keeps special_groups server-only', async () => {
+        // 1. Direct therapeutic CKD diet request -> blocked pre-model, 0 sources
+        const blocked1 = await talkToAssistant(
+            [{ role: 'user', content: 'Составь мне диету при ХБП: сколько мне можно белка, калия и фосфора?' }],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        expect(mockStartChat).not.toHaveBeenCalled();
+        expect(blocked1.content).toMatch(/нефролог|врач/i);
+        expect((blocked1 as any).sources).toEqual([]);
+
+        // 2. Multi-turn CKD context -> blocked pre-model
+        const blocked2 = await talkToAssistant(
+            [
+                { role: 'user', content: 'У меня хроническая болезнь почек.' },
+                { role: 'assistant', content: 'Понимаю, при ХБП любые цели важно обсуждать с нефрологом.' },
+                { role: 'user', content: 'Сколько мне можно белка и калия в день?' },
+            ],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        expect(mockStartChat).not.toHaveBeenCalled();
+        expect((blocked2 as any).sources).toEqual([]);
+
+        // 3. General educational question mentioning CKD -> NOT blocked!
+        mockUserFindUnique.mockResolvedValueOnce({ assistant_beta: true, special_groups: [] });
+        const edu = await talkToAssistant(
+            [{ role: 'user', content: 'Что такое ХБП?' }],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        expect(mockStartChat).toHaveBeenCalledTimes(1);
+        expect(edu.content).toBe('Ответ ассистента');
+
+        // 4. Server-only special_groups never leaked into Gemini prompt
+        mockStartChat.mockClear();
+        mockUserFindUnique.mockResolvedValueOnce({ assistant_beta: true, special_groups: ['kidney_disease'] });
+        await talkToAssistant(
+            [{ role: 'user', content: 'Как наладить режим сна?' }],
+            {},
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        const promptDump = JSON.stringify(mockStartChat.mock.calls[0][0]);
+        expect(promptDump).not.toContain('kidney_disease');
+    });
+
+    it('A05: sends ZERO <CLIENT_FORM_DATA> when fields are empty or profileConsentGiven=false (including final report)', async () => {
+        await talkToAssistant(
+            [{ role: 'user', content: 'Сформируйте, пожалуйста, итоговый отчёт по нашему диалогу.' }],
+            { age: '', sex: '', height: '', weight: '', waist: '', hips: '', activity: '' },
+            { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        expect(mockStartChat).toHaveBeenCalledTimes(1);
+        const historyStr = JSON.stringify(mockStartChat.mock.calls[0][0].history);
+        expect(historyStr).not.toContain('CLIENT_FORM_DATA');
+        expect(historyStr).not.toContain('medium');
+        expect(historyStr).not.toContain('Мужской');
     });
 });

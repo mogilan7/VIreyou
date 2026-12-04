@@ -19,6 +19,7 @@ export interface PortalCalculatorContext {
 
 export interface PortalContextOptions {
     consentGiven: boolean;
+    profileConsentGiven?: boolean;
     resultId?: string;
     calculatorSummary?: Omit<PortalCalculatorContext, 'resultId'>;
     enforceBetaCheck?: boolean;
@@ -130,3 +131,4 @@ export function buildCalculatorContextBlock(params: {
 
     return { block: '', isAuthoritative: false };
 }
+

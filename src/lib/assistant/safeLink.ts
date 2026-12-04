@@ -14,9 +14,21 @@ export function isSafeHref(rawHref: unknown): boolean {
   const trimmed = rawHref.trim();
   if (!trimmed || trimmed.length > 2048) return false;
 
+  // Reject HTML entity or percent-encoded dangerous schemes (e.g. java%73cript:, &#106;avascript:, data:)
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    return false;
+  }
+  const normalizedSchemeCheck = decoded.replace(/[\s\u0000-\u001F\u007F]+/g, '').toLowerCase();
+  if (/^(?:javascript|data|vbscript|file):/i.test(normalizedSchemeCheck) || /^&#/.test(trimmed)) {
+    return false;
+  }
+
   // Allow safe internal relative paths: single leading '/', NOT '//' and NOT '/\'
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//') || trimmed.startsWith('/\\') || trimmed.includes('\\')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\') || trimmed.includes('\\') || decoded.startsWith('//') || decoded.includes('\\')) {
       return false;
     }
     return true;

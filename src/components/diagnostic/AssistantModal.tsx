@@ -14,12 +14,15 @@ import {
   ShieldCheck,
   AlertTriangle,
 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { talkToAssistant, getPortalAssistantAccess } from '@/app/actions/assistant-action';
 import { createClient } from '@/utils/supabase/client';
 import { saveTestResult } from '@/actions/save-test';
 import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { isSafeHref } from '@/lib/assistant/safeLink';
+import type { VerifiedPortalSource } from '@/lib/assistant/sources';
 import {
   buildTransparentContextPreview,
   type PortalCalculatorContext,
@@ -37,41 +40,73 @@ interface AssistantModalProps {
 interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
+  sources?: VerifiedPortalSource[];
 }
 
-const renderTextWithLinks = (text: string) => {
-  const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
-  const parts: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match;
+const SAFE_MARKDOWN_ELEMENTS = [
+  'p',
+  'strong',
+  'em',
+  'ul',
+  'ol',
+  'li',
+  'h3',
+  'h4',
+  'blockquote',
+  'code',
+  'a',
+  'br',
+] as const;
 
-  while ((match = linkRegex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.substring(lastIndex, match.index));
-    }
-    const href = match[2].trim();
-    if (isSafeHref(href)) {
-      parts.push(
-        <a
-          key={match.index}
-          href={href}
-          target={href.startsWith('http') ? '_blank' : undefined}
-          rel={href.startsWith('http') ? 'noopener noreferrer' : undefined}
-          className="text-brand-forest font-bold underline hover:opacity-80 transition-all"
-        >
-          {match[1]}
-        </a>
-      );
-    } else {
-      parts.push(match[1]);
-    }
-    lastIndex = linkRegex.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    parts.push(text.substring(lastIndex));
-  }
-  return parts.length > 0 ? parts : text;
-};
+function SafeAssistantMarkdown({ content }: { content: string }) {
+  return (
+    <div className="space-y-2 break-words [overflow-wrap:anywhere]">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml={true}
+        allowedElements={[...SAFE_MARKDOWN_ELEMENTS]}
+        unwrapDisallowed={true}
+        components={{
+          p: ({ children }) => <p className="leading-relaxed mb-1.5 last:mb-0">{children}</p>,
+          strong: ({ children }) => <strong className="font-semibold text-slate-900">{children}</strong>,
+          em: ({ children }) => <em className="italic">{children}</em>,
+          h3: ({ children }) => <h3 className="font-bold text-slate-900 text-sm mt-2 mb-1">{children}</h3>,
+          h4: ({ children }) => <h4 className="font-semibold text-slate-900 text-sm mt-1.5 mb-1">{children}</h4>,
+          ul: ({ children }) => <ul className="list-disc pl-4 space-y-1 my-1.5">{children}</ul>,
+          ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1 my-1.5">{children}</ol>,
+          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+          blockquote: ({ children }) => (
+            <blockquote className="border-l-2 border-[#1B3B2B]/40 pl-3 italic text-slate-700 my-1.5">
+              {children}
+            </blockquote>
+          ),
+          code: ({ children }) => (
+            <code className="bg-slate-200/70 px-1 py-0.5 rounded text-xs font-mono break-all">{children}</code>
+          ),
+          a: ({ href, children }) => {
+            const safe = typeof href === 'string' && isSafeHref(href);
+            if (!safe) {
+              return <span className="font-medium text-slate-700">{children}</span>;
+            }
+            const isExternal = href.startsWith('http://') || href.startsWith('https://');
+            return (
+              <a
+                href={href}
+                target={isExternal ? '_blank' : undefined}
+                rel={isExternal ? 'noopener noreferrer' : undefined}
+                className="text-[#1B3B2B] font-semibold underline hover:opacity-80 break-all"
+              >
+                {children}
+              </a>
+            );
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 export default function AssistantModal({
   isOpen,
@@ -102,15 +137,17 @@ export default function AssistantModal({
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  // A05: NEVER pre-fill defaults (no sex:'male' / activity:'medium') and NEVER auto-load DB profile without consent
   const [formData, setFormData] = useState({
     age: '',
-    sex: 'male',
+    sex: '',
     height: '',
     weight: '',
     waist: '',
     hips: '',
-    activity: 'medium',
+    activity: '',
   });
+  const [profileContextApproved, setProfileContextApproved] = useState(false);
 
   // Escape key closes modal cleanly
   useEffect(() => {
@@ -143,24 +180,7 @@ export default function AssistantModal({
           const { data: { user: authUser } } = await supabase.auth.getUser();
           if (cancelled) return;
           setUser(authUser);
-
-          if (authUser && access.hasBetaAccess) {
-            const { getSidebarProfile } = await import('@/actions/profile');
-            const profile = await getSidebarProfile();
-            if (!cancelled && profile) {
-              const dob = (profile as any).date_of_birth ? new Date((profile as any).date_of_birth) : null;
-              const calculatedAge =
-                dob && !isNaN(dob.getTime()) ? String(new Date().getFullYear() - dob.getFullYear()) : '';
-              setFormData((prev) => ({
-                ...prev,
-                height: (profile as any).height || prev.height,
-                age: calculatedAge || prev.age,
-                weight: profile.welcome_data?.weight || prev.weight,
-                waist: profile.welcome_data?.waist || prev.waist,
-                hips: profile.welcome_data?.hips || prev.hips,
-              }));
-            }
-          }
+          // A05: Do NOT auto-load profile fields from DB into formData without explicit user consent.
         } else {
           setUser(null);
         }
@@ -184,25 +204,40 @@ export default function AssistantModal({
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const buildContextPayload = (approved: boolean) => ({
-    consentGiven: approved,
-    resultId: approved ? initialContext?.resultId : undefined,
-    calculatorSummary: approved && initialContext
-      ? {
-          testType: initialContext.testType,
-          score: initialContext.score,
-          interpretation: initialContext.interpretation,
-          goal: initialContext.goal,
-          activity: initialContext.activity,
-          mealsPerDay: initialContext.mealsPerDay,
-        }
-      : undefined,
-    enforceBetaCheck: true,
-    lang,
-  });
+  const getExplicitFormData = (allowProfileForm: boolean): Record<string, string> => {
+    if (!allowProfileForm) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(formData)) {
+      const trimmed = String(v || '').trim();
+      if (trimmed) out[k] = trimmed;
+    }
+    return out;
+  };
 
-  const startAssistant = async (withContext: boolean) => {
+  const buildContextPayload = (approvedCalc: boolean, allowProfileForm: boolean) => {
+    const explicitForm = getExplicitFormData(allowProfileForm);
+    return {
+      consentGiven: approvedCalc,
+      profileConsentGiven: allowProfileForm && Object.keys(explicitForm).length > 0,
+      resultId: approvedCalc ? initialContext?.resultId : undefined,
+      calculatorSummary: approvedCalc && initialContext
+        ? {
+            testType: initialContext.testType,
+            score: initialContext.score,
+            interpretation: initialContext.interpretation,
+            goal: initialContext.goal,
+            activity: initialContext.activity,
+            mealsPerDay: initialContext.mealsPerDay,
+          }
+        : undefined,
+      enforceBetaCheck: true,
+      lang,
+    };
+  };
+
+  const startAssistant = async (withContext: boolean, withProfileForm: boolean = false) => {
     setActiveContextApproved(withContext);
+    setProfileContextApproved(withProfileForm);
     setStep(1);
     setLoading(true);
     trackEvent('assistant_session_started', {
@@ -212,8 +247,9 @@ export default function AssistantModal({
       has_context: withContext,
     });
     try {
-      const response = await talkToAssistant([], formData, buildContextPayload(withContext));
-      setMessages([{ role: 'assistant', content: response.content }]);
+      const explicitForm = getExplicitFormData(withProfileForm);
+      const response = await talkToAssistant([], explicitForm, buildContextPayload(withContext, withProfileForm));
+      setMessages([{ role: 'assistant', content: response.content, sources: (response as any).sources || [] }]);
     } catch {
       setMessages([
         {
@@ -244,8 +280,16 @@ export default function AssistantModal({
     });
 
     try {
-      const response = await talkToAssistant(updatedMessages, formData, buildContextPayload(activeContextApproved));
-      setMessages([...updatedMessages, { role: 'assistant', content: response.content }]);
+      const explicitForm = getExplicitFormData(profileContextApproved);
+      const response = await talkToAssistant(
+        updatedMessages.map(({ role, content }) => ({ role, content })),
+        explicitForm,
+        buildContextPayload(activeContextApproved, profileContextApproved)
+      );
+      setMessages([
+        ...updatedMessages,
+        { role: 'assistant', content: response.content, sources: (response as any).sources || [] },
+      ]);
     } catch {
       setMessages([
         ...updatedMessages,
@@ -266,15 +310,23 @@ export default function AssistantModal({
     const finishMessage: Message = {
       role: 'user',
       content: isRu
-        ? 'Сформируйте, пожалуйста, итоговый отчёт по нашему диалогу (для специалиста и для меня).'
-        : 'Please generate a final summary report of our conversation (for the specialist and for me).',
+        ? 'Сформируйте, пожалуйста, итоговый отчёт по нашему диалогу (для специалиста и для меня) строго на основе данных, которые я сообщил(а) и разрешил(а) использовать.'
+        : 'Please generate a final summary report strictly based on the information I shared and consented to use.',
     };
     const updatedMessages = [...messages, finishMessage];
     setMessages(updatedMessages);
 
     try {
-      const response = await talkToAssistant(updatedMessages, formData, buildContextPayload(activeContextApproved));
-      setMessages([...updatedMessages, { role: 'assistant', content: response.content }]);
+      const explicitForm = getExplicitFormData(profileContextApproved);
+      const response = await talkToAssistant(
+        updatedMessages.map(({ role, content }) => ({ role, content })),
+        explicitForm,
+        buildContextPayload(activeContextApproved, profileContextApproved)
+      );
+      setMessages([
+        ...updatedMessages,
+        { role: 'assistant', content: response.content, sources: (response as any).sources || [] },
+      ]);
       setStep(2);
     } catch {
       setMessages([
@@ -508,7 +560,7 @@ export default function AssistantModal({
                 <button
                   type="button"
                   disabled={!contextConsentChecked}
-                  onClick={() => startAssistant(true)}
+                  onClick={() => startAssistant(true, false)}
                   className="w-full py-3.5 px-6 bg-[#1B3B2B] hover:bg-[#132B1F] disabled:opacity-40 disabled:pointer-events-none text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-colors"
                 >
                   <span>{isRu ? 'Обсудить результат с ассистентом' : 'Discuss Result with Assistant'}</span>
@@ -547,6 +599,7 @@ export default function AssistantModal({
                 <div className="space-y-1">
                   <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Пол' : 'Sex'}</label>
                   <select name="sex" value={formData.sex} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]">
+                    <option value="">{isRu ? 'Не указано' : 'Not specified'}</option>
                     <option value="male">{isRu ? 'Мужской' : 'Male'}</option>
                     <option value="female">{isRu ? 'Женский' : 'Female'}</option>
                   </select>
@@ -564,6 +617,7 @@ export default function AssistantModal({
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Активность' : 'Activity'}</label>
                 <select name="activity" value={formData.activity} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]">
+                  <option value="">{isRu ? 'Не указано' : 'Not specified'}</option>
                   <option value="low">{isRu ? 'Сидячий образ жизни' : 'Sedentary'}</option>
                   <option value="medium">{isRu ? 'Средняя активность (1–3 тренировки)' : 'Moderate (1–3 workouts)'}</option>
                   <option value="high">{isRu ? 'Высокая активность' : 'High activity'}</option>
@@ -572,7 +626,7 @@ export default function AssistantModal({
 
               <button
                 type="button"
-                onClick={() => startAssistant(false)}
+                onClick={() => startAssistant(false, true)}
                 className="w-full px-6 py-3.5 bg-[#1B3B2B] hover:bg-[#132B1F] text-white rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors"
               >
                 {isRu ? 'Начать диалог' : 'Start Conversation'} <ChevronRight className="w-4 h-4" />
@@ -585,17 +639,54 @@ export default function AssistantModal({
             <div className="flex flex-col h-full min-h-[340px]">
               <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
                 {messages.filter((m) => m.role !== 'system').map((msg, i) => (
-                  <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <div key={i} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div
-                      className={`max-w-[88%] p-3.5 rounded-2xl border text-sm leading-relaxed ${
+                      className={`max-w-[92%] sm:max-w-[88%] p-3.5 rounded-2xl border text-sm leading-relaxed overflow-hidden ${
                         msg.role === 'user'
-                          ? 'bg-[#1B3B2B] text-white border-[#1B3B2B] rounded-br-none'
+                          ? 'bg-[#1B3B2B] text-white border-[#1B3B2B] rounded-br-none whitespace-pre-wrap break-words'
                           : 'bg-slate-50 border-slate-200 text-slate-800 rounded-bl-none'
                       }`}
                     >
-                      {msg.content.split('\n').map((line, j) => (
-                        <p key={j} className="mb-1 last:mb-0">{renderTextWithLinks(line)}</p>
-                      ))}
+                      {msg.role === 'user' ? (
+                        msg.content
+                      ) : (
+                        <SafeAssistantMarkdown content={msg.content} />
+                      )}
+                      {msg.role === 'assistant' && Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                        <div className="mt-3 pt-2.5 border-t border-slate-200/80 space-y-1.5">
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#1B3B2B]">
+                            {isRu ? '📚 Проверенные источники VIReYou' : '📚 Verified VIReYou Sources'}
+                          </div>
+                          <ul className="space-y-1.5 text-xs text-slate-700">
+                            {msg.sources.map((src) => (
+                              <li key={src.id} className="leading-snug break-words">
+                                <span className="font-medium text-slate-900">{src.title}</span>
+                                {src.year ? ` (${src.year})` : ''}
+                                {src.evidenceLevel ? ` — ${src.evidenceLevel}` : ''}
+                                {src.url && isSafeHref(src.url) && (
+                                  <>
+                                    {' '}
+                                    <a
+                                      href={src.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[#1B3B2B] font-semibold underline break-all"
+                                    >
+                                      {src.doi ? `DOI: ${src.doi}` : (isRu ? 'Источник' : 'Source')}
+                                    </a>
+                                  </>
+                                )}
+                                {src.limitations && (
+                                  <div className="text-[11px] text-amber-800 mt-0.5">
+                                    ⚠️ {isRu ? 'Ограничения: ' : 'Limitations: '}
+                                    {src.limitations}
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -670,10 +761,11 @@ export default function AssistantModal({
               </div>
 
               <div className="flex-1 overflow-y-auto space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800">
-                {messages.length > 0 &&
-                  messages[messages.length - 1].content.split('\n').map((line, i) => (
-                    <p key={i} className="leading-relaxed">{renderTextWithLinks(line)}</p>
-                  ))}
+                {messages.length > 0 && (
+                  <SafeAssistantMarkdown
+                    content={messages[messages.length - 1].content.split('===RECOMMENDED_TEST_IDS===')[0].trim()}
+                  />
+                )}
               </div>
 
               <div className="flex flex-col gap-2.5 shrink-0">
