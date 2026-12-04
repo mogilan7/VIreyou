@@ -88,8 +88,11 @@ export function formatWeeklyKnowledgeGapDigest(rows: GapDigestRow[]): string {
     const seen = new Set<string>();
 
     for (const r of open) {
-        const clean = stripPiiFromGapText(r.question);
-        const key = normalizeGapQuestion(clean);
+        const lang: 'ru' | 'en' = r.lang === 'en' ? 'en' : 'ru';
+        const classified = classifyGapCandidate(r.question, lang);
+        if (!classified.loggable) continue; // exclude historical medical-boundary / crisis rows from KB-001 digest
+        const clean = classified.sanitizedQuestion;
+        const key = classified.normalizedKey;
         if (!key || seen.has(key)) continue;
         seen.add(key);
         const dom = r.domain || 'general';
