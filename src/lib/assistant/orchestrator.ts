@@ -4,6 +4,8 @@ import prisma from '../prisma';
 import { getGeminiModel } from '../gemini';
 import { CONFIG } from './config';
 import { safetyGate, validateLLMOutput, verifyNumbers, extractAllNumbers, stripLeadingQuestionRestatement, isClinicalQueryText, sanitizeUntrustedCardText } from './safety';
+import { classifyGapCandidate, isDuplicateGapQuestion } from './knowledgeGaps';
+import { logAssistantAnalyticsEvent } from './analytics';
 
 export interface OrchestratorInput {
   userId: string;
@@ -24,8 +26,41 @@ export interface OrchestratorOutput {
   redFlagCategory?: string;
 }
 
-const MISSING_CARD_RESPONSE_RU = 'В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛';
-const MISSING_CARD_RESPONSE_EN = 'Our knowledge base does not currently have verified data on this question. I have saved it for our specialist to review 💛';
+const MISSING_CARD_RESPONSE_RU = 'В нашей научной базе пока нет проверенных данных по этому вопросу. Тема обезличенно учтена для пополнения научной библиотеки VIReYou 💛';
+const MISSING_CARD_RESPONSE_EN = 'Our scientific knowledge base does not currently have verified data on this topic. It has been anonymously noted for future expansion of the VIReYou scientific library 💛';
+
+async function recordAnonymizedKnowledgeGap(userQuery: string, lang: 'ru' | 'en', userId: string): Promise<void> {
+  const classified = classifyGapCandidate(userQuery, lang);
+  if (!classified.loggable) return;
+  try {
+    const existing = typeof prisma.knowledgeGap?.findMany === 'function'
+      ? await prisma.knowledgeGap.findMany({
+          where: { status: { in: ['new', 'triaged_kb001'] } },
+          select: { question: true },
+          take: 200,
+        })
+      : [];
+    if (isDuplicateGapQuestion(classified.normalizedKey, existing.map((r) => r.question))) {
+      return;
+    }
+    await prisma.knowledgeGap.create({
+      data: {
+        user_id: null,
+        question: classified.sanitizedQuestion,
+        lang,
+        status: 'new',
+      },
+    });
+    logAssistantAnalyticsEvent({
+      event: 'assistant_knowledge_gap',
+      userId,
+      source: 'telegram_bot',
+      meta: { channel: 'telegram', lang, dimension: 'knowledge_gap', outcome: 'knowledge_gap' },
+    });
+  } catch (err) {
+    console.error('[ORCHESTRATOR] Error logging anonymized knowledge gap:', err);
+  }
+}
 
 const PARTIAL_GAP_SUFFIX_RU = 'Это лучше уточнить у специалиста — я передам вопрос 💛';
 const PARTIAL_GAP_SUFFIX_EN = "It's best to check this with our specialist — I'll pass your question on 💛";
@@ -553,16 +588,9 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
     if (isFullGap) {
       cleanMessage = isEn ? MISSING_CARD_RESPONSE_EN : MISSING_CARD_RESPONSE_RU;
       
-      // Record gap to database for Valya
+      // Record anonymized, deduplicated gap for KB-001 (UX-003.5)
       if (mode === 'ask' && userQuery && !input.dryRun) {
-        await prisma.knowledgeGap.create({
-          data: {
-            user_id: userId,
-            question: userQuery,
-            lang: lang,
-            status: 'new'
-          }
-        }).catch(err => console.error('[ORCHESTRATOR] Error logging knowledge gap:', err));
+        await recordAnonymizedKnowledgeGap(userQuery, lang, userId);
       }
 
       let messageId: string | undefined;
@@ -639,14 +667,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
       if (isPartialGap) {
         cleanMessage = isEn ? MISSING_CARD_RESPONSE_EN : MISSING_CARD_RESPONSE_RU;
         if (mode === 'ask' && userQuery && !input.dryRun) {
-          await prisma.knowledgeGap.create({
-            data: {
-              user_id: userId,
-              question: userQuery,
-              lang: lang,
-              status: 'new'
-            }
-          }).catch(err => console.error('[ORCHESTRATOR] Error logging knowledge gap on failed partial validation:', err));
+          await recordAnonymizedKnowledgeGap(userQuery, lang, userId);
         }
 
         let messageId: string | undefined;
@@ -741,14 +762,7 @@ ${mode === 'ask' ? `ВОПРОС ЧЕЛОВЕКА:\n<USER_QUESTION>\n${userQuery
     // 8. If partial gap passed validation: record gap and return partial answer
     if (isPartialGap) {
       if (mode === 'ask' && userQuery && !input.dryRun) {
-        await prisma.knowledgeGap.create({
-          data: {
-            user_id: userId,
-            question: userQuery,
-            lang: lang,
-            status: 'new'
-          }
-        }).catch(err => console.error('[ORCHESTRATOR] Error logging partial knowledge gap:', err));
+        await recordAnonymizedKnowledgeGap(userQuery, lang, userId);
       }
 
       let messageId: string | undefined;

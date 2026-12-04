@@ -120,7 +120,7 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     });
 
     expect(result.isKnowledgeGap).toBe(true);
-    expect(result.message).toBe('В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛');
+    expect(result.message).toBe('В нашей научной базе пока нет проверенных данных по этому вопросу. Тема обезличенно учтена для пополнения научной библиотеки VIReYou 💛');
     expect(prisma.knowledgeGap.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -290,7 +290,7 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.isPartialGap).toBe(false);
     expect(result.isFallback).toBe(false);
     expect(result.usedCardIds).toEqual([]);
-    expect(result.message).toBe('В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛');
+    expect(result.message).toBe('В нашей научной базе пока нет проверенных данных по этому вопросу. Тема обезличенно учтена для пополнения научной библиотеки VIReYou 💛');
   });
 
   it('correctly trims trailing text when gap phrase is in the middle and adds specialist suffix', async () => {
@@ -369,7 +369,7 @@ describe('Lifestyle Assistant Orchestrator (Stage 1)', () => {
     expect(result.isPartialGap).toBe(false);
     expect(result.isFallback).toBe(false); // MUST be false, drops to full GAP, NOT fallback
     expect(result.usedCardIds).toEqual([]);
-    expect(result.message).toBe('В базе пока нет проверенных данных по этому вопросу. Записал его — специалист посмотрит 💛');
+    expect(result.message).toBe('В нашей научной базе пока нет проверенных данных по этому вопросу. Тема обезличенно учтена для пополнения научной библиотеки VIReYou 💛');
   });
 
   it('handles protein remaining with target when protein shield calculator was passed', async () => {
