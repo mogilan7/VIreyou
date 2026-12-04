@@ -136,4 +136,41 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         expect(historyStr).not.toContain('CALCULATOR_CONTEXT');
         expect(historyStr).not.toContain('65–85');
     });
+
+    it('P07: enforces strict Gemini user/model role alternation on Turn 2+ (after assistant opening)', async () => {
+        await talkToAssistant(
+            [
+                { role: 'assistant', content: 'Здравствуйте! Расскажите о вашей цели.' },
+                { role: 'user', content: 'Хочу улучшить сон и энергию' },
+            ],
+            { age: '42', sex: 'male' },
+            { consentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+
+        expect(mockStartChat).toHaveBeenCalledTimes(1);
+        const history: Array<{ role: string }> = mockStartChat.mock.calls[0][0].history;
+        expect(history.length).toBeGreaterThan(0);
+        expect(history[0].role).toBe('user');
+        expect(history[history.length - 1].role).toBe('model');
+        for (let i = 1; i < history.length; i++) {
+            expect(history[i].role).not.toBe(history[i - 1].role);
+        }
+
+        // Also when formData is empty and messages start with assistant greeting
+        mockStartChat.mockClear();
+        await talkToAssistant(
+            [
+                { role: 'assistant', content: 'Здравствуйте!' },
+                { role: 'user', content: 'Вопрос по белку' },
+            ],
+            {},
+            { consentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        const history2: Array<{ role: string }> = mockStartChat.mock.calls[0][0].history;
+        expect(history2[0].role).toBe('user');
+        expect(history2[history2.length - 1].role).toBe('model');
+        for (let i = 1; i < history2.length; i++) {
+            expect(history2[i].role).not.toBe(history2[i - 1].role);
+        }
+    });
 });
