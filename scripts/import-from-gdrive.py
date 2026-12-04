@@ -92,23 +92,21 @@ def main():
             print("Downloaded file content is not valid JSON.")
             sys.exit(1)
             
-        # 5. Extract API key from .env.local if not present in payload
-        # (This allows Claude to generate json without needing to know the API key)
+        # 5. API key: dedicated CONTENT_IMPORT_API_KEY only (env or .env.local). No other secrets, no static fallback.
         if "apiKey" not in payload or not payload["apiKey"]:
-            # Extract supabase service role key to use as API Key
+            import_key = os.environ.get("CONTENT_IMPORT_API_KEY")
             env_file = os.path.join(PROJECT_ROOT, ".env.local")
-            service_key = None
-            if os.path.exists(env_file):
+            if not import_key and os.path.exists(env_file):
                 with open(env_file, "r") as ef:
                     for line in ef:
-                        if line.startswith("SUPABASE_SERVICE_ROLE_KEY="):
-                            service_key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        if line.startswith("CONTENT_IMPORT_API_KEY="):
+                            import_key = line.split("=", 1)[1].strip().strip('"').strip("'")
                             break
-            if service_key:
-                payload["apiKey"] = service_key
-            else:
-                payload["apiKey"] = "VPNTaskbot!2026"
-                
+            if not import_key:
+                print("CONTENT_IMPORT_API_KEY is not configured (env or .env.local). Aborting.")
+                sys.exit(1)
+            payload["apiKey"] = import_key
+
         # 6. Post to local API import endpoint
         print(f"Importing contents of {file_name} into local platform database...")
         import_res = requests.post(IMPORT_URL, json=payload, headers={"Content-Type": "application/json"})

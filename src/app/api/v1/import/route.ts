@@ -90,23 +90,38 @@ export async function POST(req: Request) {
     const body: ImportRequest = await req.json();
     const { apiKey, projectId, weekNumber, weekTitle, posts } = body;
 
-    // 1. Authenticate using environment-configured key only (SEC-001: hardcoded static password removed)
+    // 1. Authenticate with a dedicated import key ONLY (SEC-001).
+    //    No fallback to SUPABASE_SERVICE_ROLE_KEY; if the key is not configured, import is disabled (fail-closed).
     const contentImportKey = process.env.CONTENT_IMPORT_API_KEY;
-    const systemApiKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const isAuthorized =
-      safeSecretEqual(apiKey, contentImportKey) ||
-      safeSecretEqual(apiKey, systemApiKey);
-
-    if (!isAuthorized) {
+    if (!contentImportKey || contentImportKey.length < 32) {
+      return NextResponse.json({ success: false, error: 'Import endpoint is not configured.' }, { status: 503 });
+    }
+    if (typeof apiKey !== 'string' || !safeSecretEqual(apiKey, contentImportKey)) {
       return NextResponse.json({ success: false, error: 'Unauthorized. Invalid API Key.' }, { status: 401 });
     }
 
-    if (!weekNumber) {
-      return NextResponse.json({ success: false, error: 'weekNumber is required' }, { status: 400 });
+    if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > 520) {
+      return NextResponse.json({ success: false, error: 'weekNumber must be an integer 1..520' }, { status: 400 });
     }
 
-    if (!posts || !Array.isArray(posts)) {
-      return NextResponse.json({ success: false, error: 'posts array is required' }, { status: 400 });
+    if (!posts || !Array.isArray(posts) || posts.length === 0 || posts.length > 100) {
+      return NextResponse.json({ success: false, error: 'posts must be an array of 1..100 items' }, { status: 400 });
+    }
+
+    // Scope of allowed import: only known platforms, bounded text. Posts are ALWAYS created as
+    // 'pending_review' (never auto-published); no scientific/knowledge-card content is touched here.
+    const ALLOWED_PLATFORMS = new Set(['telegram', 'max', 'instagram']);
+    const ALLOWED_INSTA_TYPES = new Set(['reel', 'carousel', 'post', 'stories']);
+    for (const p of posts) {
+      if (
+        !p ||
+        !ALLOWED_PLATFORMS.has(p.platform) ||
+        typeof p.bodyText !== 'string' ||
+        p.bodyText.length > 20000 ||
+        (p.insta_type && !ALLOWED_INSTA_TYPES.has(p.insta_type))
+      ) {
+        return NextResponse.json({ success: false, error: 'Invalid post payload (platform/bodyText).' }, { status: 400 });
+      }
     }
 
     // 2. Resolve Project
@@ -183,7 +198,7 @@ export async function POST(req: Request) {
         data: {
           hub_id: hub.id,
           platform: post.platform,
-          insta_type: post.insta_type || null,
+          insta_type: (post.insta_type as 'reel' | 'carousel' | 'post' | 'stories' | undefined) || null,
           title: post.title || `Пост ${post.postNumber}`,
           body_text: post.bodyText,
           telegram_polls: post.polls ? JSON.parse(JSON.stringify(post.polls)) : null,
