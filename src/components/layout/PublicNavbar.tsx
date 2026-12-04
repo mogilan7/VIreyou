@@ -1,8 +1,10 @@
 "use client";
 import { Link, usePathname } from "@/i18n/routing";
-import { User, Menu, X } from "lucide-react";
+import { User, Menu, X, MessageSquare } from "lucide-react";
 import { useTranslations, useLocale } from "next-intl";
 import { useState, useEffect } from "react";
+import AssistantModal from "@/components/diagnostic/AssistantModal";
+import { trackEvent } from "@/lib/analytics";
 
 interface NavLinksProps {
     mobile?: boolean;
@@ -107,6 +109,13 @@ export default function PublicNavbar() {
     const locale = useLocale();
     const pathname = usePathname();
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+
+    const openNavbarAssistant = (entryPoint: string) => {
+        setIsMenuOpen(false);
+        trackEvent("assistant_entry_click", { channel: "portal", entry_point: entryPoint });
+        setIsAssistantOpen(true);
+    };
 
     const toggleLocale = locale === 'en' ? 'ru' : 'en';
 
@@ -150,6 +159,16 @@ export default function PublicNavbar() {
                             tDashboard={tDashboard}
                             setIsMenuOpen={setIsMenuOpen}
                         />
+                    )}
+                    {!(isCabinet || isSpecialist) && (
+                        <button
+                            type="button"
+                            onClick={() => openNavbarAssistant("navbar_desktop")}
+                            className="inline-flex items-center gap-1.5 hover:text-brand-forest transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                            <MessageSquare size={14} className="text-brand-leaf" />
+                            <span>{locale === 'ru' ? 'ИИ-ассистент' : 'AI Assistant'}</span>
+                        </button>
                     )}
                     {!(isCabinet || isSpecialist) && (
                         <Link
@@ -220,10 +239,20 @@ export default function PublicNavbar() {
                         setIsMenuOpen={setIsMenuOpen}
                     />
                     {!(isCabinet || isSpecialist) && (
+                        <button
+                            type="button"
+                            onClick={() => openNavbarAssistant("navbar_mobile")}
+                            className="w-full py-4 text-2xl font-serif text-brand-forest hover:text-brand-leaf flex items-center justify-center gap-2 transition-all"
+                        >
+                            <MessageSquare size={20} className="text-brand-leaf" />
+                            <span>{locale === 'ru' ? 'ИИ-ассистент' : 'AI Assistant'}</span>
+                        </button>
+                    )}
+                    {!(isCabinet || isSpecialist) && (
                         <Link
                             href="/#contact"
                             onClick={() => setIsMenuOpen(false)}
-                            className="bg-brand-forest hover:bg-brand-leaf text-white px-8 py-5 rounded-full transition-all duration-200 flex items-center justify-center w-full text-lg mt-8 shadow-xl shadow-brand-forest/20 font-bold uppercase tracking-wider active:scale-95 active:opacity-90"
+                            className="bg-brand-forest hover:bg-brand-leaf text-white px-8 py-5 rounded-full transition-all duration-200 flex items-center justify-center w-full text-lg mt-4 shadow-xl shadow-brand-forest/20 font-bold uppercase tracking-wider active:scale-95 active:opacity-90"
                         >
                             {t('consultation')}
                         </Link>
@@ -235,6 +264,14 @@ export default function PublicNavbar() {
                     <img src="/logo.png" alt="" className="h-48" />
                 </div>
             </div>
+
+            {isAssistantOpen && (
+                <AssistantModal
+                    isOpen={isAssistantOpen}
+                    onClose={() => setIsAssistantOpen(false)}
+                    entryPoint="navbar"
+                />
+            )}
         </>
     );
 }

@@ -27,12 +27,15 @@ export default function ServicesSection() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                    {/* Step 1 - Clickable */}
+                    {/* Step 1 - Clickable with always-visible AI Assistant CTA (UX-003.2) */}
                     <div 
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setIsAssistantOpen(true)}
-                        className="group p-10 bg-[#FAFAFA] border border-brand-sage/30 rounded-[2rem] hover:bg-brand-forest transition-colors duration-500 hover:border-brand-forest cursor-pointer relative"
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIsAssistantOpen(true); } }}
+                        className="group p-10 bg-[#FAFAFA] border border-brand-sage/30 rounded-[2rem] hover:bg-brand-forest transition-colors duration-500 hover:border-brand-forest cursor-pointer relative flex flex-col"
                     >
-                        <div className="absolute top-6 right-6 opacity-0 group-hover:opacity-100 transition-opacity text-brand-mint text-xs font-bold border border-brand-mint/30 px-2 py-1 rounded-full">
+                        <div className="absolute top-6 right-6 text-brand-forest group-hover:text-brand-mint text-xs font-bold border border-brand-forest/30 group-hover:border-brand-mint/40 bg-white/90 group-hover:bg-transparent px-3 py-1 rounded-full transition-colors">
                             {isRu ? "Запустить ИИ" : "Launch AI"}
                         </div>
                         <div className="text-7xl font-serif text-brand-sage mb-10 group-hover:text-white/80 transition-colors duration-500">
@@ -41,9 +44,12 @@ export default function ServicesSection() {
                         <h4 className="text-2xl font-serif font-bold mb-4 italic text-brand-text group-hover:text-white transition-colors duration-500">
                             {t('s1Title')}
                         </h4>
-                        <p className="text-sm font-sans text-brand-gray/80 leading-relaxed group-hover:text-white/80 transition-colors duration-500">
+                        <p className="text-sm font-sans text-brand-gray/80 leading-relaxed group-hover:text-white/80 transition-colors duration-500 flex-1">
                             {t('s1Desc')}
                         </p>
+                        <span className="mt-6 inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#1B3B2B] text-white group-hover:bg-white group-hover:text-[#1B3B2B] text-xs font-bold transition-colors">
+                            {isRu ? "Открыть ИИ-ассистента →" : "Open AI Assistant →"}
+                        </span>
                     </div>
 
                     {/* Step 2 */}

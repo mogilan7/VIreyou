@@ -11,6 +11,7 @@ import {
 import { useTranslations, useLocale } from 'next-intl';
 import { Link } from '@/i18n/routing';
 import { saveTestResult, getUserBiometrics } from '@/actions/save-test';
+import DiscussWithAssistantButton from '@/components/diagnostic/DiscussWithAssistantButton';
 import { createClient } from '@/utils/supabase/client';
 import { 
     calcProteinShield, 
@@ -736,6 +737,21 @@ export default function ProteinCalculatorPage() {
                                             </>
                                         )}
                                     </button>
+
+                                    {/* UX-003.2: Discuss result with Portal AI Assistant (with explicit consent) */}
+                                    <DiscussWithAssistantButton
+                                        entryPoint="protein_calculator_result"
+                                        context={{
+                                            testType: 'protein',
+                                            score: Math.round((result.gramsLow + result.gramsHigh) / 2),
+                                            interpretation: isRu
+                                                ? `${result.gramsLow}–${result.gramsHigh} г белка в день`
+                                                : `${result.gramsLow}–${result.gramsHigh} g protein/day`,
+                                            goal,
+                                            activity,
+                                            mealsPerDay: result.mealsPerDay || 3,
+                                        }}
+                                    />
                                 </div>
 
                             </div>

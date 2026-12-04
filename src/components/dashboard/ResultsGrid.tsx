@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useTranslations, useLocale } from "next-intl";
 import { useDashboardTheme } from "./ThemeContext";
+import DiscussWithAssistantButton from "@/components/diagnostic/DiscussWithAssistantButton";
 import { Link, useRouter } from "@/i18n/routing";
 
 const StatusBadge = ({ severity, isRu }: { severity: string; isRu: boolean }) => {
@@ -372,13 +373,25 @@ export default function ResultsGrid({ results }: { results: TestResult[] }) {
                                             <Clock className="w-3.5 h-3.5" />
                                             История прохождений
                                         </h4>
-                                        <Link
-                                            href={`/diagnostics/${latestResult.test_type === 'RU-AUDIT' ? 'alcohol' : latestResult.test_type}` as any}
-                                            className="flex items-center justify-center gap-2 text-xs font-bold dark:text-teal-400 text-brand-leaf dark:hover:text-teal-300 hover:text-brand-leaf/80 transition-colors py-1.5 px-4 rounded-lg dark:bg-teal-400/10 bg-brand-leaf/10 dark:hover:bg-teal-400/20 hover:bg-brand-leaf/20 border dark:border-teal-400/20 border-brand-leaf/20"
-                                        >
-                                            <RefreshCcw className="w-3.5 h-3.5" />
-                                            Пройти тест
-                                        </Link>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <DiscussWithAssistantButton
+                                                variant="compact"
+                                                entryPoint="cabinet_results_card"
+                                                context={{
+                                                    testType: latestResult.test_type,
+                                                    resultId: latestResult.id,
+                                                    score: latestResult.score,
+                                                    interpretation: latestResult.interpretation,
+                                                }}
+                                            />
+                                            <Link
+                                                href={`/diagnostics/${latestResult.test_type === 'RU-AUDIT' ? 'alcohol' : latestResult.test_type}` as any}
+                                                className="flex items-center justify-center gap-2 text-xs font-bold dark:text-teal-400 text-brand-leaf dark:hover:text-teal-300 hover:text-brand-leaf/80 transition-colors py-1.5 px-4 rounded-lg dark:bg-teal-400/10 bg-brand-leaf/10 dark:hover:bg-teal-400/20 hover:bg-brand-leaf/20 border dark:border-teal-400/20 border-brand-leaf/20"
+                                            >
+                                                <RefreshCcw className="w-3.5 h-3.5" />
+                                                Пройти тест
+                                            </Link>
+                                        </div>
                                     </div>
 
                                     {historicalResults.length > 0 ? (

@@ -1,32 +1,37 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  X, 
-  Send, 
-  Loader2, 
-  User, 
-  Activity, 
-  ChevronRight, 
-  CheckCircle2, 
-  Info,
+import {
+  X,
+  Send,
+  Loader2,
+  Activity,
+  ChevronRight,
+  CheckCircle2,
   MessageSquare,
-  ArrowRight,
   Save,
-  Lock
+  Lock,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
-import { talkToAssistant } from '@/app/actions/assistant-action';
+import { talkToAssistant, getPortalAssistantAccess } from '@/app/actions/assistant-action';
 import { createClient } from '@/utils/supabase/client';
 import { saveTestResult } from '@/actions/save-test';
 import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { isSafeHref } from '@/lib/assistant/safeLink';
+import {
+  buildTransparentContextPreview,
+  type PortalCalculatorContext,
+} from '@/lib/assistant/portalContext';
 import { Link } from '@/i18n/routing';
 import { useLocale } from 'next-intl';
 
 interface AssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialContext?: PortalCalculatorContext | null;
+  entryPoint?: string;
 }
 
 interface Message {
@@ -35,129 +40,189 @@ interface Message {
 }
 
 const renderTextWithLinks = (text: string) => {
-    const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
-    const parts = [];
-    let lastIndex = 0;
-    let match;
+  const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match;
 
-    while ((match = linkRegex.exec(text)) !== null) {
-        if (match.index > lastIndex) {
-            parts.push(text.substring(lastIndex, match.index));
-        }
-        const href = match[2].trim();
-        if (isSafeHref(href)) {
-            parts.push(
-                <a
-                    key={match.index}
-                    href={href}
-                    target={href.startsWith('http') ? '_blank' : undefined}
-                    rel={href.startsWith('http') ? 'noopener noreferrer' : undefined}
-                    className="text-brand-mint font-bold hover:underline transition-all"
-                >
-                    {match[1]}
-                </a>
-            );
-        } else {
-            parts.push(match[1]);
-        }
-        lastIndex = linkRegex.lastIndex;
+  while ((match = linkRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.substring(lastIndex, match.index));
     }
-    if (lastIndex < text.length) {
-        parts.push(text.substring(lastIndex));
+    const href = match[2].trim();
+    if (isSafeHref(href)) {
+      parts.push(
+        <a
+          key={match.index}
+          href={href}
+          target={href.startsWith('http') ? '_blank' : undefined}
+          rel={href.startsWith('http') ? 'noopener noreferrer' : undefined}
+          className="text-brand-forest font-bold underline hover:opacity-80 transition-all"
+        >
+          {match[1]}
+        </a>
+      );
+    } else {
+      parts.push(match[1]);
     }
-    return parts.length > 0 ? parts : text;
+    lastIndex = linkRegex.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.substring(lastIndex));
+  }
+  return parts.length > 0 ? parts : text;
 };
 
-export default function AssistantModal({ isOpen, onClose }: AssistantModalProps) {
+export default function AssistantModal({
+  isOpen,
+  onClose,
+  initialContext = null,
+  entryPoint = 'portal_modal',
+}: AssistantModalProps) {
   const locale = useLocale();
   const isRu = locale === 'ru';
-  const [step, setStep] = useState(0); // 0: Form, 1: Chat, 2: Finished/Report
+  const lang: 'ru' | 'en' = isRu ? 'ru' : 'en';
+
+  const [step, setStep] = useState<0 | 1 | 2>(0); // 0: Context Consent or Form, 1: Chat, 2: Report
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  
+
   const [user, setUser] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [portalEnabled, setPortalEnabled] = useState(true);
+  const [hasBetaAccess, setHasBetaAccess] = useState(false);
+
+  // Explicit context-sharing consent state (UX-003.2)
+  const [contextConsentChecked, setContextConsentChecked] = useState(false);
+  const [activeContextApproved, setActiveContextApproved] = useState(false);
+  const [skipContext, setSkipContext] = useState(false);
+
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-
   const [formData, setFormData] = useState({
-    name: '',
     age: '',
     sex: 'male',
     height: '',
     weight: '',
     waist: '',
     hips: '',
-    activity: 'medium'
+    activity: 'medium',
   });
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  // Escape key closes modal cleanly
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  // Auth check on mount
+  // Server-verified access & kill-switch check when modal opens
   useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
     const checkAuth = async () => {
-      const supabase = createClient();
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        setUser(user);
-        
-        // Import Server Action explicitly
-        const { getSidebarProfile } = await import('@/actions/profile');
-        const profile = await getSidebarProfile();
-        
-        if (profile) {
-          const dob = (profile as any).date_of_birth ? new Date((profile as any).date_of_birth) : null;
-          const calculatedAge = dob && !isNaN(dob.getTime()) ? String(new Date().getFullYear() - dob.getFullYear()) : '';
+      setAuthLoading(true);
+      try {
+        const access = await getPortalAssistantAccess();
+        if (cancelled) return;
+        setPortalEnabled(access.enabled);
+        setHasBetaAccess(access.hasBetaAccess);
 
-          setFormData(prev => ({
-            ...prev,
-            name: profile.full_name || user.user_metadata?.full_name || prev.name,
-            height: (profile as any).height || prev.height,
-            age: calculatedAge || prev.age,
-            weight: profile.welcome_data?.weight || prev.weight,
-            waist: profile.welcome_data?.waist || prev.waist,
-            hips: profile.welcome_data?.hips || prev.hips
-          }));
+        if (access.authenticated) {
+          const supabase = createClient();
+          const { data: { user: authUser } } = await supabase.auth.getUser();
+          if (cancelled) return;
+          setUser(authUser);
+
+          if (authUser && access.hasBetaAccess) {
+            const { getSidebarProfile } = await import('@/actions/profile');
+            const profile = await getSidebarProfile();
+            if (!cancelled && profile) {
+              const dob = (profile as any).date_of_birth ? new Date((profile as any).date_of_birth) : null;
+              const calculatedAge =
+                dob && !isNaN(dob.getTime()) ? String(new Date().getFullYear() - dob.getFullYear()) : '';
+              setFormData((prev) => ({
+                ...prev,
+                height: (profile as any).height || prev.height,
+                age: calculatedAge || prev.age,
+                weight: profile.welcome_data?.weight || prev.weight,
+                waist: profile.welcome_data?.waist || prev.waist,
+                hips: profile.welcome_data?.hips || prev.hips,
+              }));
+            }
+          }
         } else {
-          setFormData(prev => ({
-            ...prev,
-            name: user.user_metadata?.full_name || ''
-          }));
+          setUser(null);
         }
+      } catch {
+        if (!cancelled) {
+          setPortalEnabled(true);
+          setHasBetaAccess(false);
+        }
+      } finally {
+        if (!cancelled) setAuthLoading(false);
       }
-      setAuthLoading(false);
     };
     checkAuth();
-  }, []);
-
-
+    return () => { cancelled = true; };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const startAssistant = async () => {
+  const buildContextPayload = (approved: boolean) => ({
+    consentGiven: approved,
+    resultId: approved ? initialContext?.resultId : undefined,
+    calculatorSummary: approved && initialContext
+      ? {
+          testType: initialContext.testType,
+          score: initialContext.score,
+          interpretation: initialContext.interpretation,
+          goal: initialContext.goal,
+          activity: initialContext.activity,
+          mealsPerDay: initialContext.mealsPerDay,
+        }
+      : undefined,
+    enforceBetaCheck: true,
+    lang,
+  });
+
+  const startAssistant = async (withContext: boolean) => {
+    setActiveContextApproved(withContext);
     setStep(1);
     setLoading(true);
+    trackEvent('assistant_session_started', {
+      channel: 'portal',
+      entry_point: entryPoint,
+      lang,
+      has_context: withContext,
+    });
     try {
-      // First call to initialize the chat with Form Data Context
-      const response = await talkToAssistant([], formData);
+      const response = await talkToAssistant([], formData, buildContextPayload(withContext));
       setMessages([{ role: 'assistant', content: response.content }]);
-    } catch (err) {
-      console.error(err);
-      setMessages([{ role: 'assistant', content: "Произошла ошибка при запуске ассистента. Пожалуйста, попробуйте еще раз." }]);
+    } catch {
+      setMessages([
+        {
+          role: 'assistant',
+          content: isRu
+            ? 'Произошла ошибка при запуске ассистента. Пожалуйста, попробуйте ещё раз.'
+            : 'An error occurred while starting the assistant. Please try again.',
+        },
+      ]);
     } finally {
       setLoading(false);
     }
@@ -172,258 +237,413 @@ export default function AssistantModal({ isOpen, onClose }: AssistantModalProps)
     setInputMessage('');
     setLoading(true);
 
+    trackEvent(updatedMessages.length > 2 ? 'assistant_followup' : 'assistant_question_submitted', {
+      channel: 'portal',
+      lang,
+      has_context: activeContextApproved,
+    });
+
     try {
-      const response = await talkToAssistant(updatedMessages, formData);
+      const response = await talkToAssistant(updatedMessages, formData, buildContextPayload(activeContextApproved));
       setMessages([...updatedMessages, { role: 'assistant', content: response.content }]);
-    } catch (err) {
-      console.error(err);
-      setMessages([...updatedMessages, { role: 'assistant', content: "Ошибка соединения с ИИ. Попробуйте еще раз." }]);
+    } catch {
+      setMessages([
+        ...updatedMessages,
+        {
+          role: 'assistant',
+          content: isRu
+            ? 'Ошибка соединения с ассистентом. Пожалуйста, попробуйте ещё раз.'
+            : 'Connection error with the assistant. Please try again.',
+        },
+      ]);
     } finally {
       setLoading(false);
     }
   };
 
   const triggerFinish = async () => {
-      setLoading(true);
-      const finishMessage: Message = { role: 'user', content: "Сформируй, пожалуйста, итоговый отчет по нашему диалогу согласно инструкции (для специалиста и для меня)." };
-      const updatedMessages = [...messages, finishMessage];
-      setMessages(updatedMessages);
-      
-      try {
-          const response = await talkToAssistant(updatedMessages, formData);
-          setMessages([...updatedMessages, { role: 'assistant', content: response.content }]);
-          // Transition to Step 2 to show the final report view
-          setStep(2);
-      } catch (err) {
-          console.error(err);
-      } finally {
-          setLoading(false);
-      }
+    setLoading(true);
+    const finishMessage: Message = {
+      role: 'user',
+      content: isRu
+        ? 'Сформируйте, пожалуйста, итоговый отчёт по нашему диалогу (для специалиста и для меня).'
+        : 'Please generate a final summary report of our conversation (for the specialist and for me).',
+    };
+    const updatedMessages = [...messages, finishMessage];
+    setMessages(updatedMessages);
+
+    try {
+      const response = await talkToAssistant(updatedMessages, formData, buildContextPayload(activeContextApproved));
+      setMessages([...updatedMessages, { role: 'assistant', content: response.content }]);
+      setStep(2);
+    } catch {
+      setMessages([
+        ...updatedMessages,
+        {
+          role: 'assistant',
+          content: isRu ? 'Не удалось сформировать отчёт. Попробуйте позже.' : 'Failed to generate report. Please try again later.',
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSaveToRecommendations = async () => {
-      if (!user || isSaving || saveSuccess) return;
-      setIsSaving(true);
-      try {
-          const reportContent = messages.length > 0 ? messages[messages.length - 1].content : '';
-          
-          // Извлекаем ID рекомендованных тестов
-          const idsMatch = reportContent.match(/===RECOMMENDED_TEST_IDS===\s*([\s\S]*?)(\n|$)/);
-          const recommendedTests = idsMatch 
-              ? idsMatch[1].replace(/[\[\]\s\(\)]/g, '').split(',').filter(Boolean) 
-              : [];
+    if (!user || isSaving || saveSuccess) return;
+    setIsSaving(true);
+    try {
+      const reportContent = messages.length > 0 ? messages[messages.length - 1].content : '';
+      const idsMatch = reportContent.match(/===RECOMMENDED_TEST_IDS===\s*([\s\S]*?)(\n|$)/);
+      const recommendedTests = idsMatch
+        ? idsMatch[1].replace(/[\[\]\s\(\)]/g, '').split(',').filter(Boolean)
+        : [];
 
-          const response = await saveTestResult({
-              testType: 'ai-recommendation',
-              score: 0,
-              interpretation: 'ИИ-рекомендации по итогам диалога',
-              rawData: { 
-                  report: reportContent.split('===RECOMMENDED_TEST_IDS===')[0].trim(), 
-                  recommendedTests 
-              }
-          });
+      const response = await saveTestResult({
+        testType: 'ai-recommendation',
+        score: 0,
+        interpretation: isRu ? 'ИИ-рекомендации по итогам диалога' : 'AI lifestyle summary',
+        rawData: {
+          report: reportContent.split('===RECOMMENDED_TEST_IDS===')[0].trim(),
+          recommendedTests,
+        },
+      });
 
-          if (response.success) {
-              setSaveSuccess(true);
-              
-              // Automatically assign to specialist
-              const supabase = createClient();
-              await supabase
-                  .from('profiles')
-                  .update({ assigned_specialist_id: '563938a6-2ca7-44db-9604-d60673b56c08' })
-                  .eq('id', user.id);
-                  
-          } else {
-              alert(`Ошибка сохранения: ${response.error}`);
-          }
-      } catch (err) {
-          console.error(err);
-          alert('Произошла ошибка при сохранении');
-      } finally {
-          setIsSaving(false);
+      if (response.success) {
+        setSaveSuccess(true);
+      } else {
+        alert(isRu ? `Ошибка сохранения: ${response.error}` : `Save error: ${response.error}`);
       }
+    } catch {
+      alert(isRu ? 'Произошла ошибка при сохранении' : 'An error occurred while saving');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
+  const contextPreviewItems = initialContext ? buildTransparentContextPreview(initialContext, lang) : [];
+  const showContextConsentStep = step === 0 && Boolean(initialContext) && !skipContext;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-300">
-      <div className="relative w-full max-w-2xl bg-white rounded-[2rem] shadow-2xl overflow-hidden border border-slate-100 animate-in zoom-in-95 duration-300 max-h-[90vh] flex flex-col">
-        
-        {/* Close Button */}
-        <button 
-          onClick={onClose}
-          className="absolute top-6 right-6 p-2 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all z-20"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        {/* Header */}
-        <div className="bg-gradient-to-r from-brand-forest to-brand-forest-dark p-8 text-white relative">
-          <div className="absolute top-0 right-10 w-32 h-32 bg-brand-mint/10 rounded-full blur-3xl -z-10" />
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
-              <MessageSquare className="w-8 h-8 text-brand-mint" />
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vireyou-assistant-modal-title"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div className="relative w-full max-w-2xl bg-white rounded-2xl sm:rounded-[2rem] shadow-2xl overflow-hidden border border-slate-200 max-h-[92vh] flex flex-col">
+        {/* High-contrast WCAG AA Header (#1B3B2B + pure white text) */}
+        <div className="bg-[#1B3B2B] px-5 py-5 sm:px-8 sm:py-6 text-white relative flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="p-2.5 bg-white/15 rounded-2xl shrink-0">
+              <MessageSquare className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-200" />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">ИИ-Коуч по долголетию</h1>
-              <p className="text-white/70 text-sm font-medium">Ваш проводник в мир здоровья и системного anti-age</p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 id="vireyou-assistant-modal-title" className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                  {isRu ? 'ИИ-ассистент VIReYou' : 'VIReYou AI Assistant'}
+                </h1>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30">
+                  {isRu ? 'Закрытая бета' : 'Closed Beta'}
+                </span>
+              </div>
+              <p className="text-emerald-100 text-xs sm:text-sm font-normal mt-0.5 truncate">
+                {isRu ? 'Помощник по образу жизни (не заменяет врача)' : 'Lifestyle companion (not medical advice)'}
+              </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isRu ? 'Закрыть окно ассистента' : 'Close assistant modal'}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 md:p-8 flex flex-col scrollbar-hide">
-          
-          {/* Auth loading spinner */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-7 flex flex-col">
+          {/* Loading access check */}
           {authLoading && (
-            <div className="flex-1 flex flex-col items-center justify-center space-y-2">
-                <Loader2 className="w-8 h-8 text-brand-forest animate-spin" />
-                <p className="text-xs text-slate-400">Проверка доступа...</p>
+            <div className="flex-1 flex flex-col items-center justify-center py-12 space-y-3">
+              <Loader2 className="w-8 h-8 text-[#1B3B2B] animate-spin" />
+              <p className="text-xs text-slate-600">{isRu ? 'Проверка доступа...' : 'Checking access...'}</p>
             </div>
           )}
 
-          {/* Auth Check for Guest */}
-          {!authLoading && !user && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 my-auto max-w-sm mx-auto w-full text-center">
-              <div className="p-5 bg-brand-mint/10 rounded-full w-20 h-20 flex items-center justify-center mx-auto mb-4">
-                <Lock className="w-10 h-10 text-brand-forest" />
+          {/* Kill-switch disabled state (P13) */}
+          {!authLoading && !portalEnabled && (
+            <div className="my-auto max-w-md mx-auto text-center space-y-4 py-6">
+              <div className="p-4 bg-amber-50 rounded-full w-16 h-16 flex items-center justify-center mx-auto border border-amber-200">
+                <AlertTriangle className="w-8 h-8 text-amber-700" />
               </div>
-              <h2 className="text-2xl font-bold text-slate-800">{isRu ? 'Доступ ограничен' : 'Sign In Required'}</h2>
-              <p className="text-slate-500 text-sm">
+              <h2 className="text-xl font-bold text-slate-900">
+                {isRu ? 'Ассистент временно на обслуживании' : 'Assistant Temporarily Unavailable'}
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
                 {isRu
-                  ? 'ИИ-ассистент VIReYou доступен для авторизованных клиентов (закрытая бета).'
-                  : 'The VIReYou AI Assistant is available to signed-in members (closed beta).'}
+                  ? 'ИИ-ассистент на портале временно отключён для технического обслуживания. Калькуляторы, дневник и медицинский архив работают в обычном режиме.'
+                  : 'The Portal AI Assistant is temporarily disabled for maintenance. Calculators, diary, and medical archive continue to work normally.'}
               </p>
-              <div className="flex flex-col gap-4 mt-6">
-                <Link
-                  href="/login"
-                  className="w-full px-8 py-4 bg-brand-forest text-white rounded-2xl font-bold text-center shadow-xl shadow-brand-forest/20 hover:bg-brand-forest-dark transition-all transform hover:scale-[1.02] active:scale-95"
-                >
-                  {isRu ? 'Войти или Создать аккаунт' : 'Sign In or Create Account'}
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {/* Step 0: Initial Form (Only if LOGGED IN) */}
-          {step === 0 && !authLoading && user && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 my-auto max-w-md mx-auto w-full">
-
-              <div className="text-center space-y-2 mb-6">
-                <h2 className="text-xl font-bold text-slate-800">Приветственное анкетирование</h2>
-                <p className="text-sm text-slate-500">Заполните базовые параметры для ИИ-ассистента</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="col-span-2 space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Ваше Имя</label>
-                  <input type="text" name="name" value={formData.name} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="Андрей" required />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Возраст</label>
-                  <input type="number" name="age" value={formData.age} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="30" />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Пол</label>
-                  <select name="sex" value={formData.sex} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none appearance-none">
-                    <option value="male">Мужской</option>
-                    <option value="female">Женский</option>
-                  </select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Рост (см)</label>
-                  <input type="number" name="height" value={formData.height} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="175" />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Вес (кг)</label>
-                  <input type="number" name="weight" value={formData.weight} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="70" />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Талия (см)</label>
-                  <input type="number" name="waist" value={formData.waist} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="80" />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-slate-700">Бедра (см)</label>
-                  <input type="number" name="hips" value={formData.hips} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none" placeholder="95" />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-sm font-semibold text-slate-700">Активность</label>
-                <select name="activity" value={formData.activity} onChange={handleInputChange} className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-brand-forest focus:bg-white outline-none appearance-none">
-                  <option value="low">Сидячий образ жизни</option>
-                  <option value="medium">Средняя активность (1-3 тренировки)</option>
-                  <option value="high">Высокая активность (Бег, Зал)</option>
-                </select>
-              </div>
-
-              <button 
-                onClick={startAssistant}
-                className="w-full px-8 py-4 bg-brand-forest text-white rounded-2xl font-bold text-lg shadow-xl shadow-brand-forest/20 hover:bg-brand-forest-dark transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-3 mt-4"
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-3.5 bg-[#1B3B2B] text-white rounded-2xl font-semibold text-sm hover:bg-[#132B1F]"
               >
-                Начать диалог <ChevronRight className="w-5 h-5" />
+                {isRu ? 'Закрыть' : 'Close'}
               </button>
             </div>
           )}
 
-          {/* Step 1: Chat Interface */}
-          {step === 1 && (
-            <div className="flex flex-col h-full animate-in fade-in duration-300">
-              {/* Messages Area */}
-              <div className="flex-1 overflow-y-auto space-y-4 pr-2 scrollbar-hide pb-4">
-                {messages.filter(m => m.role !== 'system').map((msg, i) => (
+          {/* Guest or Non-Beta Closed Beta Honest Preview (P08) */}
+          {!authLoading && portalEnabled && (!user || !hasBetaAccess) && (
+            <div className="space-y-5 my-auto max-w-md mx-auto w-full text-center py-4">
+              <div className="p-4 bg-emerald-50 rounded-full w-16 h-16 flex items-center justify-center mx-auto border border-emerald-200">
+                <Lock className="w-8 h-8 text-[#1B3B2B]" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+                  {isRu ? 'Закрытое бета-тестирование ИИ-ассистента' : 'AI Assistant Closed Beta'}
+                </h2>
+                <p className="text-slate-600 text-sm leading-relaxed">
+                  {!user
+                    ? (isRu
+                        ? 'ИИ-ассистент VIReYou сейчас открыт для ограниченной группы бета-тестировщиков. Войдите в аккаунт, если у вас уже есть бета-доступ, либо пользуйтесь калькуляторами и дневником в Telegram.'
+                        : 'The VIReYou AI Assistant is currently in closed beta. Sign in if you have beta access, or use our calculators and Telegram diary.')
+                    : (isRu
+                        ? 'Ваш аккаунт пока не включён в закрытую бету ИИ-ассистента. Мы расширяем доступ поэтапно после проверок безопасности. Все калькуляторы, медицинский архив и дневник в Telegram доступны уже сейчас.'
+                        : 'Your account is not in the closed AI beta yet. We expand access gradually after safety checks. All calculators, medical archive, and the Telegram diary are available now.')}
+                </p>
+              </div>
+
+              <div className="text-left bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1.5 text-xs text-slate-700">
+                <p className="font-semibold text-slate-900">
+                  {isRu ? 'Что важно знать:' : 'Good to know:'}
+                </p>
+                <p>• {isRu ? 'Портальный ассистент помогает разобрать образ жизни и подобрать диагностику (без медицинских диагнозов).' : 'Portal assistant helps review lifestyle goals and diagnostic tools (not medical diagnosis).'}</p>
+                <p>• {isRu ? 'Научные ссылки с DOI поддерживаются в Telegram-контуре беты (@vireyou_bot).' : 'Verified DOI scientific citations are supported in the Telegram beta (@vireyou_bot).'}</p>
+              </div>
+
+              <div className="flex flex-col gap-3 pt-1">
+                {!user && (
+                  <Link
+                    href="/login"
+                    onClick={onClose}
+                    className="w-full px-6 py-3.5 bg-[#1B3B2B] text-white rounded-2xl font-bold text-sm text-center hover:bg-[#132B1F] transition-colors"
+                  >
+                    {isRu ? 'Войти в аккаунт' : 'Sign In'}
+                  </Link>
+                )}
+                <a
+                  href={buildPortalToBotUrl('portal', getCurrentPortalUtm())}
+                  onClick={() => trackEvent('assistant_related_tool_click', { channel: 'portal', tool_slug: 'telegram_bot' })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full px-6 py-3.5 bg-[#2AABEE] hover:bg-[#229ED9] text-white rounded-2xl font-bold text-sm text-center transition-colors"
+                >
+                  {isRu ? 'Открыть дневник @vireyou_bot' : 'Open @vireyou_bot Diary'}
+                </a>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  {isRu ? 'Вернуться на страницу' : 'Return to page'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 0A: Explicit Context Consent Card for Calculator/Archive Result (P03, P04) */}
+          {!authLoading && portalEnabled && user && hasBetaAccess && showContextConsentStep && (
+            <div className="space-y-5 my-auto max-w-lg mx-auto w-full py-2">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-[#1B3B2B]" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {isRu ? 'Согласие на передачу контекста результата' : 'Consent to Share Result Context'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                    {isRu
+                      ? 'В диалог с ассистентом будут переданы только перечисленные ниже обезличенные параметры:'
+                      : 'Only the anonymized parameters listed below will be shared with the assistant for this chat:'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-sm">
+                {contextPreviewItems.map((item, idx) => (
+                  <div key={idx} className="flex justify-between gap-4 border-b border-slate-200/60 last:border-0 pb-1.5 last:pb-0">
+                    <span className="text-slate-500 text-xs">{item.label}</span>
+                    <span className="text-slate-900 font-semibold text-xs text-right">{item.value}</span>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-xs text-slate-600 bg-emerald-50/70 border border-emerald-200/70 rounded-xl p-3">
+                🔒 {isRu
+                  ? 'Ваше имя, email, Telegram ID и другие личные идентификаторы НЕ передаются в ИИ-модель и НЕ попадают в аналитику.'
+                  : 'Your name, email, Telegram ID, and other personal identifiers are NEVER sent to the AI model or analytics.'}
+              </p>
+
+              <label className="flex items-start gap-3 cursor-pointer p-3 rounded-xl border border-slate-200 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={contextConsentChecked}
+                  onChange={(e) => setContextConsentChecked(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#1B3B2B] shrink-0"
+                />
+                <span className="text-xs sm:text-sm text-slate-800 leading-snug">
+                  {isRu
+                    ? 'Я согласен(на) передать указанные обезличенные параметры результата в текущий диалог (не является медицинской консультацией).'
+                    : 'I consent to share the anonymized result parameters above in this conversation (wellness discussion, not medical advice).'}
+                </span>
+              </label>
+
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  disabled={!contextConsentChecked}
+                  onClick={() => startAssistant(true)}
+                  className="w-full py-3.5 px-6 bg-[#1B3B2B] hover:bg-[#132B1F] disabled:opacity-40 disabled:pointer-events-none text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+                >
+                  <span>{isRu ? 'Обсудить результат с ассистентом' : 'Discuss Result with Assistant'}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSkipContext(true); setContextConsentChecked(false); }}
+                  className="w-full py-3 px-4 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-2xl font-semibold text-xs sm:text-sm transition-colors"
+                >
+                  {isRu ? 'Продолжить без передачи результата' : 'Continue without sharing result'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 0B: Anonymized Intake Form (beta users without calculator context, or after declining context) */}
+          {!authLoading && portalEnabled && user && hasBetaAccess && step === 0 && !showContextConsentStep && (
+            <div className="space-y-5 my-auto max-w-md mx-auto w-full py-2">
+              <div className="text-center space-y-1.5">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                  {isRu ? 'Обезличенные вводные параметры' : 'Anonymized Baseline Parameters'}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600">
+                  {isRu
+                    ? 'Имя, email и контакты не передаются в ИИ. Поля необязательны.'
+                    : 'Name, email, and contacts are never sent to AI. All fields are optional.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Возраст' : 'Age'}</label>
+                  <input type="number" name="age" value={formData.age} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]" placeholder="35" />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Пол' : 'Sex'}</label>
+                  <select name="sex" value={formData.sex} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]">
+                    <option value="male">{isRu ? 'Мужской' : 'Male'}</option>
+                    <option value="female">{isRu ? 'Женский' : 'Female'}</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Рост (см)' : 'Height (cm)'}</label>
+                  <input type="number" name="height" value={formData.height} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]" placeholder="175" />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Вес (кг)' : 'Weight (kg)'}</label>
+                  <input type="number" name="weight" value={formData.weight} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]" placeholder="70" />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">{isRu ? 'Активность' : 'Activity'}</label>
+                <select name="activity" value={formData.activity} onChange={handleInputChange} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1B3B2B]">
+                  <option value="low">{isRu ? 'Сидячий образ жизни' : 'Sedentary'}</option>
+                  <option value="medium">{isRu ? 'Средняя активность (1–3 тренировки)' : 'Moderate (1–3 workouts)'}</option>
+                  <option value="high">{isRu ? 'Высокая активность' : 'High activity'}</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => startAssistant(false)}
+                className="w-full px-6 py-3.5 bg-[#1B3B2B] hover:bg-[#132B1F] text-white rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors"
+              >
+                {isRu ? 'Начать диалог' : 'Start Conversation'} <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Step 1: Chat Interface (P07) */}
+          {!authLoading && portalEnabled && user && hasBetaAccess && step === 1 && (
+            <div className="flex flex-col h-full min-h-[340px]">
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
+                {messages.filter((m) => m.role !== 'system').map((msg, i) => (
                   <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[85%] p-4 rounded-2xl border ${msg.role === 'user' ? 'bg-brand-forest text-white border-brand-forest rounded-br-none' : 'bg-slate-50 border-slate-100 text-slate-800 rounded-bl-none'}`}>
+                    <div
+                      className={`max-w-[88%] p-3.5 rounded-2xl border text-sm leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'bg-[#1B3B2B] text-white border-[#1B3B2B] rounded-br-none'
+                          : 'bg-slate-50 border-slate-200 text-slate-800 rounded-bl-none'
+                      }`}
+                    >
                       {msg.content.split('\n').map((line, j) => (
-                        <p key={j} className="text-sm md:text-base leading-relaxed mb-1">{line}</p>
+                        <p key={j} className="mb-1 last:mb-0">{renderTextWithLinks(line)}</p>
                       ))}
                     </div>
                   </div>
                 ))}
                 {loading && (
-                    <div className="flex justify-start">
-                        <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl rounded-bl-none flex items-center gap-2">
-                            <Loader2 className="w-4 h-4 text-brand-forest animate-spin" />
-                            <span className="text-xs text-slate-400">ИИ думает...</span>
-                        </div>
+                  <div className="flex justify-start">
+                    <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl rounded-bl-none flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 text-[#1B3B2B] animate-spin" />
+                      <span className="text-xs text-slate-600">{isRu ? 'Ассистент готовит ответ...' : 'Assistant is thinking...'}</span>
                     </div>
+                  </div>
                 )}
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Кнопка ТГ-бота перенесена в финальный отчет */}
-
-              {/* Action Buttons & Input */}
-              <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="border-t border-slate-200 pt-3 space-y-2.5 shrink-0">
                 <div className="flex justify-between items-center px-1">
-                    <button 
-                        onClick={triggerFinish}
-                        className="text-xs font-bold text-brand-forest hover:text-brand-forest-dark flex items-center gap-1 transition-all disabled:text-slate-400"
-                        disabled={loading || messages.length < 3}
-                    >
-                        <CheckCircle2 className="w-4 h-4" /> Завершить и получить отчет
-                    </button>
-                    <span className="text-xs text-slate-400">Нажмите, если готовы к выводам</span>
+                  <button
+                    type="button"
+                    onClick={triggerFinish}
+                    className="text-xs font-bold text-[#1B3B2B] hover:underline flex items-center gap-1 disabled:text-slate-400"
+                    disabled={loading || messages.length < 3}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {isRu ? 'Завершить и получить отчёт' : 'Finish & Get Summary'}
+                  </button>
                 </div>
 
                 <div className="flex gap-2">
-                  <textarea 
+                  <textarea
                     value={inputMessage}
                     onChange={(e) => setInputMessage(e.target.value)}
-                    placeholder="Напишите сообщение..."
-                    className="flex-1 p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:border-brand-forest/30 focus:ring-2 focus:ring-brand-forest/10 focus:bg-white outline-none resize-none text-sm transition-all h-24 leading-tight"
-                    rows={3}
+                    placeholder={isRu ? 'Напишите ваш вопрос...' : 'Type your message...'}
+                    className="flex-1 p-3 bg-slate-50 border border-slate-300 rounded-2xl focus:border-[#1B3B2B] focus:bg-white outline-none resize-none text-sm h-20"
+                    rows={2}
                     onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            sendMessage();
-                        }
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendMessage();
+                      }
                     }}
                     disabled={loading}
                   />
-                  <button 
+                  <button
+                    type="button"
                     onClick={sendMessage}
                     disabled={!inputMessage.trim() || loading}
-                    className="p-4 bg-brand-forest text-white rounded-2xl font-bold shadow-lg shadow-brand-forest/10 hover:bg-brand-forest-dark transition-all transform active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
+                    aria-label={isRu ? 'Отправить сообщение' : 'Send message'}
+                    className="px-4 bg-[#1B3B2B] hover:bg-[#132B1F] text-white rounded-2xl font-bold flex items-center justify-center disabled:opacity-40"
                   >
                     <Send className="w-5 h-5" />
                   </button>
@@ -432,88 +652,64 @@ export default function AssistantModal({ isOpen, onClose }: AssistantModalProps)
             </div>
           )}
 
-          {/* Step 2: Final Report / Summary Dashboard */}
-          {step === 2 && (
-              <div className="flex flex-col h-full animate-in fade-in slide-in-from-bottom-8 duration-500">
-                  <div className="flex items-center gap-3 mb-6">
-                      <div className="w-12 h-12 bg-brand-mint/20 rounded-2xl flex items-center justify-center">
-                          <CheckCircle2 className="w-6 h-6 text-brand-forest" />
-                      </div>
-                      <div>
-                          <h2 className="text-xl font-bold text-slate-900">Результат консультации</h2>
-                          <p className="text-xs font-medium text-slate-500">Ваша дорожная карта anti-age</p>
-                      </div>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto space-y-4 pr-2 scrollbar-hide pb-4 prose prose-slate max-w-none text-slate-700 bg-slate-50/50 p-6 rounded-[2rem] border border-slate-100 shadow-inner">
-                      {messages.length > 0 && messages[messages.length - 1].content.split('\n').map((line, i) => {
-                          if (line.startsWith('###')) return <h3 key={i} className="text-lg font-bold text-brand-forest mt-4 mb-2">{line.replace('###', '').trim()}</h3>;
-                          if (line.startsWith('##')) return <h2 key={i} className="text-xl font-extrabold text-slate-900 border-b border-brand-forest/10 pb-2 mb-4 mt-6">{line.replace('##', '').trim()}</h2>;
-                          if (line.startsWith('-') || line.startsWith('*')) return <li key={i} className="ml-4 list-none mb-2 relative pl-5 before:content-[''] before:absolute before:left-0 before:top-2 before:w-1.5 before:h-1.5 before:bg-brand-mint before:rounded-full text-sm">{renderTextWithLinks(line.replace(/^[*-]\s*/, '').trim())}</li>;
-                          if (line.trim() === '') return <div key={i} className="h-1" />;
-                          return <p key={i} className="leading-relaxed font-medium opacity-90 text-sm mb-2">{renderTextWithLinks(line)}</p>;
-                      })}
-                  </div>
-
-                  {/* Telegram CTA */}
-                  <div className="mt-6 p-6 bg-gradient-to-r from-brand-forest to-brand-forest-dark rounded-[2rem] text-white shadow-xl relative overflow-hidden">
-                      <div className="absolute top-0 right-0 w-32 h-32 bg-brand-mint/20 rounded-full blur-2xl -z-1" />
-                      <div className="flex flex-col items-center text-center gap-4">
-                          <div className="w-16 h-16 bg-white/10 rounded-3xl flex items-center justify-center backdrop-blur-md">
-                              <Activity className="w-8 h-8 text-brand-mint" />
-                          </div>
-                          <div className="space-y-1">
-                              <h3 className="font-bold text-lg">Ваш следующий шаг: Telegram-бот</h3>
-                              <p className="text-xs text-white/80 max-w-xs">Запустите мониторинг питания, сна и активности прямо сейчас.</p>
-                          </div>
-                          <a 
-                            href={buildPortalToBotUrl('portal', getCurrentPortalUtm())} 
-                            onClick={() => trackEvent('bot_click', { location: 'assistant_modal' })}
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="w-full px-6 py-4 bg-white text-brand-forest rounded-2xl font-bold shadow-lg hover:bg-slate-50 transition-all flex items-center justify-center gap-2 transform hover:scale-[1.02] active:scale-95"
-                          >
-                            Запустить @vireyou_bot <ChevronRight className="w-4 h-4" />
-                          </a>
-                      </div>
-                  </div>
-
-                  {/* Actions for Saving */}
-                  <div className="mt-4 space-y-3">
-                      {user ? (
-                          <button 
-                            onClick={handleSaveToRecommendations}
-                            disabled={isSaving || saveSuccess}
-                            className={`w-full py-4 rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg transition-all transform hover:scale-[1.01] active:scale-98
-                                ${saveSuccess 
-                                    ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' 
-                                    : 'bg-brand-mint text-brand-forest hover:bg-brand-mint/90'}`}
-                          >
-                              {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-                              {saveSuccess ? 'Сохранено в Назначения!' : 'Сохранить рекомендации в Кабинет'}
-                          </button>
-                      ) : (
-                          <div className="p-4 bg-amber-50 border border-amber-100 rounded-2xl flex flex-col items-center gap-3 text-center">
-                              <p className="text-xs font-semibold text-amber-800">Чтобы сохранить рекомендации в Личный Кабинет, необходимо зарегистрироваться.</p>
-                              <a href="/register" className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-sm shadow-md transition-all">
-                                  Зарегистрироваться
-                              </a>
-                          </div>
-                      )}
-
-                      <button 
-                        onClick={onClose}
-                        className="w-full py-3 text-sm font-bold text-slate-400 hover:text-brand-forest transition-all"
-                      >
-                        Закрыть окно
-                      </button>
-                  </div>
+          {/* Step 2: Final Report */}
+          {!authLoading && portalEnabled && user && hasBetaAccess && step === 2 && (
+            <div className="flex flex-col h-full space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center">
+                  <CheckCircle2 className="w-6 h-6 text-[#1B3B2B]" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {isRu ? 'Итоги диалога' : 'Conversation Summary'}
+                  </h2>
+                  <p className="text-xs text-slate-600">
+                    {isRu ? 'Ориентиры по образу жизни VIReYou' : 'VIReYou lifestyle roadmap'}
+                  </p>
+                </div>
               </div>
-          )}
 
+              <div className="flex-1 overflow-y-auto space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800">
+                {messages.length > 0 &&
+                  messages[messages.length - 1].content.split('\n').map((line, i) => (
+                    <p key={i} className="leading-relaxed">{renderTextWithLinks(line)}</p>
+                  ))}
+              </div>
+
+              <div className="flex flex-col gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSaveToRecommendations}
+                  disabled={isSaving || saveSuccess}
+                  className="w-full py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 bg-[#1B3B2B] hover:bg-[#132B1F] text-white disabled:opacity-60"
+                >
+                  {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  {saveSuccess
+                    ? (isRu ? 'Сохранено в кабинет' : 'Saved to Cabinet')
+                    : (isRu ? 'Сохранить в личный кабинет' : 'Save to Cabinet')}
+                </button>
+                <a
+                  href={buildPortalToBotUrl('portal', getCurrentPortalUtm())}
+                  onClick={() => trackEvent('assistant_related_tool_click', { channel: 'portal', tool_slug: 'telegram_bot' })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3 bg-[#2AABEE] text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2"
+                >
+                  <Activity className="w-4 h-4" />
+                  {isRu ? 'Перейти в @vireyou_bot' : 'Continue in @vireyou_bot'}
+                </a>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-900"
+                >
+                  {isRu ? 'Закрыть окно' : 'Close'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
-
