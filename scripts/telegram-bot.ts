@@ -277,6 +277,9 @@ import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION, DIALOG_TEXTS } fr
 import { runAssistantOrchestrator } from "../src/lib/assistant/orchestrator";
 import { AssistantSessionService, UpdateDeduper, UserSerialQueue, PendingClarifications, routeFreeFormMessage } from "../src/lib/assistant/session";
 import { PrismaRateLimitSessionStore } from "../src/lib/assistant/sessionStore";
+import { buildAnswerActionRows, buildNegativeReasonRows, encodeFeedback, isFeedbackDuplicate, isValidNegativeReason, parseFeedback, FEEDBACK_TEXTS } from "../src/lib/assistant/feedback";
+import { canShowScientificSources, renderScientificSourcesHtml, SOURCES_BUTTON_LABEL } from "../src/lib/assistant/sources";
+import { logAssistantAnalyticsEvent } from "../src/lib/assistant/analytics";
 import { computeNextReviewUTC, isWithinQuietHours } from "../src/lib/assistant/reviewScheduler";
 
 const ruMessages = JSON.parse(fs.readFileSync(path.join(__dirname, '../messages/ru.json'), 'utf8'));
@@ -3402,6 +3405,7 @@ async function enterAssistantQuestionMode(ctx: any, user: any) {
     userStates[user.id] = ''; // entering the dialog leaves any short-lived legacy wizard
     pendingClarifications.clear(user.id);
     await assistantSessions.enter(user.id);
+    logAssistantAnalyticsEvent({ event: "assistant_session_started", userId: user.id, source: "telegram_bot", meta: { channel: "telegram", lang } });
     return ctx.reply(DIALOG_TEXTS[lang].prompt, {
         parse_mode: 'Markdown',
         ...Markup.inlineKeyboard([[Markup.button.callback(DIALOG_TEXTS[lang].exit, 'ast_exit')]])
@@ -3463,14 +3467,23 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
     const lang = ctx.state.lang || 'ru';
     const dlg: 'ru' | 'en' = lang === 'en' ? 'en' : 'ru';
     // Keep the dialog alive (rolling TTL) — also re-creates it if it expired while this message waited in the queue
+    let turnNumber = 1;
     try {
-        if (!(await assistantSessions.touch(user.id))) {
+        let rec = await assistantSessions.touch(user.id);
+        if (!rec) {
             await assistantSessions.enter(user.id);
-            await assistantSessions.touch(user.id);
+            rec = await assistantSessions.touch(user.id);
         }
+        turnNumber = rec?.turns || 1;
     } catch (e: any) {
         console.warn('[DIALOG] session touch failed:', e?.message);
     }
+    logAssistantAnalyticsEvent({
+        event: turnNumber > 1 ? 'assistant_followup' : 'assistant_question_submitted',
+        userId: user.id,
+        source: 'telegram_bot',
+        meta: { channel: 'telegram', lang: dlg, turn_number: turnNumber },
+    });
     await ctx.sendChatAction('typing');
 
     try {
@@ -3489,17 +3502,37 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
             }
         }
 
-        const buttons: any[][] = [];
+        const showSources = canShowScientificSources({
+            isFallback: result.isFallback,
+            redFlagCategory: result.redFlagCategory,
+            usedCardIds: result.usedCardIds,
+            messageId: result.messageId,
+        });
 
-        // Never attach sources button when assistant fell back / refused (DEV-002A.1 / U1 fix)
-        if (!result.isFallback && result.usedCardIds && result.usedCardIds.length > 0 && result.messageId) {
-            buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.details, `ast_details_${result.messageId}`)]);
-        }
+        const buttonSpecs = buildAnswerActionRows({
+            messageId: result.messageId,
+            lang: dlg,
+            showSources,
+            sourcesLabel: SOURCES_BUTTON_LABEL[dlg],
+            exitLabel: DIALOG_TEXTS[dlg].exit,
+        });
+        const buttons = buttonSpecs.map((row) => row.map((b) => Markup.button.callback(b.text, b.callback_data)));
 
-        if (result.messageId) {
-            buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.feedbackInaccurate, `ast_feedback_${result.messageId}`)]);
-        }
-        buttons.push([Markup.button.callback(DIALOG_TEXTS[dlg].exit, 'ast_exit')]);
+        logAssistantAnalyticsEvent({
+            event: 'assistant_answer_delivered',
+            userId: user.id,
+            source: 'telegram_bot',
+            meta: {
+                channel: 'telegram',
+                lang: dlg,
+                turn_number: turnNumber,
+                outcome: result.redFlagCategory ? 'safety_stop' : (result.isFallback ? 'fallback' : 'success'),
+                dimension: result.redFlagCategory ? 'safety' : (result.isFallback ? 'refusal' : 'usefulness'),
+                is_fallback: !!result.isFallback,
+                safety_blocked: !!result.redFlagCategory,
+                card_count: result.usedCardIds?.length || 0,
+            },
+        });
 
         const safeReplyText = result.message.length > 4000
             ? `${result.message.slice(0, 3997)}...`
@@ -3549,6 +3582,7 @@ bot.action('ast_exit', async (ctx: any) => {
         return ctx.answerCbQuery(lang === 'en' ? 'Already in diary mode' : 'Вы уже в режиме дневника').catch(() => {});
     }
     await ctx.answerCbQuery().catch(() => {});
+    logAssistantAnalyticsEvent({ event: "assistant_session_ended", userId: user.id, source: "telegram_bot", meta: { channel: "telegram", lang, end_reason: "explicit_exit", turn_number: was.turns } });
     return ctx.reply(DIALOG_TEXTS[lang].exitNotice);
 });
 
@@ -3735,13 +3769,19 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
 
         const cards = await prisma.knowledgeCard.findMany({
             where: { id: { in: msg.used_card_ids } },
-            select: { id: true, source_title: true, source_url: true, related_content: true, evidence_level: true }
+            select: { id: true, source_title: true, source_url: true, source_year: true, contraindications: true, related_content: true, evidence_level: true }
         });
 
-        const lang = (ctx.state?.lang === 'en' ? 'en' : 'ru');
-        const text = renderCardDetailsHtml(cards, lang);
+        const lang: 'ru' | 'en' = (ctx.state?.lang === 'en' ? 'en' : 'ru');
+        const text = renderScientificSourcesHtml({ directCards: cards, lang });
         const safeText = text.length > 4000 ? `${text.slice(0, 3997)}...` : text;
-        return ctx.reply(safeText, { parse_mode: 'HTML', disable_web_page_preview: true });
+        logAssistantAnalyticsEvent({
+            event: 'assistant_sources_opened',
+            userId: user.id,
+            source: 'telegram_bot',
+            meta: { channel: 'telegram', lang, card_count: cards.length },
+        });
+        return ctx.reply(safeText, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
     } catch (err: any) {
         console.error('[ast_details error]:', err);
         const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
@@ -3752,25 +3792,122 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
     }
 });
 
+// UX-003.3: Two-button feedback (👍 Helpful / 👎 Not helpful) + 5-reason picker separating scientific accuracy
+async function handleStructuredFeedback(ctx: any, rating: 'helpful' | 'not_helpful', messageId: string, reason?: string) {
+    const user = ctx.state?.user;
+    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
+    const ft = FEEDBACK_TEXTS[lang];
+    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
+
+    const msg = await prisma.assistantMessage.findUnique({ where: { id: messageId } });
+    if (!canAccessAssistantMessage(msg, user)) {
+        await ctx.answerCbQuery(ft.forbidden).catch(() => {});
+        return;
+    }
+
+    const validReason = reason && isValidNegativeReason(reason) ? reason : undefined;
+    const encoded = encodeFeedback(rating, validReason);
+    const isDup = isFeedbackDuplicate(msg?.feedback, encoded);
+    const wasAlreadyRated = Boolean(msg?.feedback);
+
+    if (isDup) {
+        await ctx.answerCbQuery(ft.alreadySaved).catch(() => {});
+        return;
+    }
+
+    await prisma.assistantMessage.updateMany({
+        where: { id: messageId, user_id: user.id },
+        data: { feedback: encoded },
+    });
+
+    const parsed = parseFeedback(encoded)!;
+    logAssistantAnalyticsEvent({
+        event: 'assistant_feedback',
+        userId: user.id,
+        source: 'telegram_bot',
+        meta: {
+            channel: 'telegram',
+            lang,
+            rating: parsed.rating,
+            reason_category: parsed.reason || undefined,
+            dimension: parsed.dimension,
+            is_scientific_flag: parsed.isScientificFlag,
+        },
+    });
+
+    // Update inline keyboard on original answer message when tapped directly on 👍 / 👎
+    if (!validReason) {
+        const showSources = Boolean(msg?.used_card_ids && msg.used_card_ids.length > 0);
+        const rows = buildAnswerActionRows({
+            messageId,
+            lang,
+            showSources,
+            sourcesLabel: SOURCES_BUTTON_LABEL[lang],
+            exitLabel: DIALOG_TEXTS[lang].exit,
+            currentFeedback: encoded,
+        });
+        await ctx.editMessageReplyMarkup(
+            Markup.inlineKeyboard(rows.map((r) => r.map((b) => Markup.button.callback(b.text, b.callback_data)))).reply_markup
+        ).catch(() => {});
+    }
+
+    await ctx.answerCbQuery(wasAlreadyRated ? ft.updatedNotice : '✓').catch(() => {});
+
+    if (rating === 'helpful') {
+        return ctx.reply(ft.savedHelpful);
+    }
+
+    if (!validReason) {
+        const reasonRows = buildNegativeReasonRows(messageId, lang);
+        return ctx.reply(
+            ft.askReason,
+            Markup.inlineKeyboard(reasonRows.map((r) => r.map((b) => Markup.button.callback(b.text, b.callback_data))))
+        );
+    }
+
+    // Dismiss reason picker after selecting a reason
+    await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+    if (parsed.isScientificFlag) {
+        return ctx.reply(ft.savedScientific);
+    }
+    return ctx.reply(ft.savedNotHelpful);
+}
+
+bot.action(/^ast_fb_up:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
+    try {
+        await handleStructuredFeedback(ctx, 'helpful', ctx.match[1]);
+    } catch (err: any) {
+        console.error('[ast_fb_up error]:', err);
+    }
+});
+
+bot.action(/^ast_fb_down:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
+    try {
+        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[1]);
+    } catch (err: any) {
+        console.error('[ast_fb_down error]:', err);
+    }
+});
+
+bot.action(/^ast_fb_r:([a-z_]+):([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
+    try {
+        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[2], ctx.match[1]);
+    } catch (err: any) {
+        console.error('[ast_fb_r error]:', err);
+    }
+});
+
+bot.action(/^ast_fb_skip:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
+    await ctx.answerCbQuery().catch(() => {});
+    await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+});
+
+// Legacy feedback callback kept for older messages
 bot.action(/^ast_feedback_(.+)$/, async (ctx: any) => {
     try {
-        await ctx.answerCbQuery().catch(() => {});
-        const user = ctx.state?.user;
-        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
-        const messageId = ctx.match[1];
-        // IDOR protection (DEV-002): only allow updating feedback on the caller's own message
-        await prisma.assistantMessage.updateMany({
-            where: { id: messageId, user_id: user.id },
-            data: { feedback: 'inaccurate' }
-        }).catch((e: any) => console.error('Feedback update error:', e.message));
-
-        return ctx.reply(ASSISTANT_SCREENS.ASK_MODE.feedbackAcknowledged);
+        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[1], 'scientific_inaccuracy');
     } catch (err: any) {
         console.error('[ast_feedback error]:', err);
-        const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
-        try {
-            await bot.telegram.sendMessage('175269194', `[ASSISTANT ERROR] ast_feedback: ${errType}`);
-        } catch (adminErr: any) {}
     }
 });
 
