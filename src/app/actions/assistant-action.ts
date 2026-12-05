@@ -178,7 +178,7 @@ export async function talkToAssistant(
     .map(m => m.content);
 
   // Only screen explicitly provided non-empty formData values (never defaults)
-  const hasExplicitProfileConsent = contextOptions?.profileConsentGiven !== false;
+  const hasExplicitProfileConsent = contextOptions?.profileConsentGiven === true;
   if (hasExplicitProfileConsent && formData && typeof formData === 'object') {
     const rawFormText = Object.values(formData)
       .filter((v): v is string | number => (typeof v === 'string' && v.trim().length > 0) || typeof v === 'number')
@@ -285,7 +285,9 @@ ${loadedCards.length === 0
   1) **По проверенной базе VIReYou** — только те факты, цифры, возрастные группы и оговорки, которые реально содержатся в переданных карточках. Не искажай и не расширяй их (например, не пиши «1,2–1,5 г/кг после 50 лет», если карточка PROT-AGE говорит о 65+ и 1,0–1,2 г/кг; не пиши, что 0,8 г/кг «не работает»).
   2) **Общая образовательная информация** — если добавляешь общенаучный контекст вне карточек, явно пометь его как общую образовательную информацию, а не проверенную карточку VIReYou.
   3) **Если проверенной карточки VIReYou по теме нет** — честно сообщи об этом.`}
+- Не приписывай публикациям универсальную норму белка после 50 лет, «запуск метаболизма» завтраком, гарантированное предотвращение ночного катаболизма или рост гормона роста от вечернего белка. Не заявляй, что MDRD однозначно доказало замедление падения СКФ.
 - **НИКОГДА** не генерируй DOI, PMID или внешние URL в тексте ответа: сервер сам прикрепит проверенные ссылки из БД по твоим ID карточек.
+- Для каждой цитируемой карточки приведи её утверждение дословно на отдельной строке без форматирования. Сохрани оговорки. Сервер покажет источник только при совпадении этой строки с утверждением карточки.
 - В самом конце ответа (на отдельной последней строке) добавь служебный маркер:
   - Если конкретные карточки из списка выше непосредственно подтверждают утверждения в ответе: \`[USED_CARDS: id1, id2]\`
   - Если ни одна карточка из списка не подтверждает утверждения в ответе: \`[NO_MATCHING_CARD]\`
@@ -424,7 +426,7 @@ ${loadedCards.length === 0
     });
 
     const response = await chat.sendMessage(lastUserMessage || defaultOpening);
-    let rawContent = response.response.text() || "";
+    const rawContent = response.response.text() || "";
 
     // A03 — Parse and strictly validate [USED_CARDS: ...] against actually loaded DB cards
     const loadedCardMap = new Map(loadedCards.map((c) => [c.id, c]));
@@ -446,8 +448,17 @@ ${loadedCards.length === 0
       .replace(/\[PARTIAL_GAP\]/gi, '')
       .trim();
 
+    const clientReport = fullContent.includes('===SPECIALIST_REPORT===')
+      ? fullContent.split('===CLIENT_REPORT===')[1]?.trim()
+      : undefined;
+    const visibleLines = new Set((clientReport || fullContent).split('\n').map((line) => line.trim()));
+
     // A03 + A04 — Post-model safety & anti-hallucination check (reuses shared safety.ts)
-    const matchedCards = usedCardIds.map((id) => loadedCardMap.get(id)!).filter(Boolean);
+    const matchedCards = usedCardIds.flatMap((id) => {
+      const card = loadedCardMap.get(id);
+      const claim = sanitizeUntrustedCardText(card?.claim);
+      return card && claim && visibleLines.has(claim) ? [card] : [];
+    });
     const allowedUrls = matchedCards
       .map((c) => c.source_url)
       .filter((u): u is string => Boolean(u));

@@ -134,6 +134,7 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         expect(chatArg).not.toContain('9999');
         expect(chatArg).not.toContain('TAMPERED');
         expect(chatArg).not.toContain('СекретноеИмяИван');
+        expect(JSON.stringify(mockStartChat.mock.calls[0][0].history)).not.toContain('<CLIENT_FORM_DATA>');
     });
 
     it('P04: sends NO calculator context when consentGiven is false', async () => {
@@ -207,7 +208,7 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         mockSendMessage.mockResolvedValueOnce({
             response: {
                 text: () =>
-                    'По проверенной базе VIReYou: 0,8 г/кг — минимальная норма, для 65+ ориентир 1,0–1,2 г/кг.\nСсылка: https://fake-journal.example/123 DOI 10.9999/fake.123\n[USED_CARDS: sci_nutrition_protein_002, sci_nonexistent_999]',
+                    'По проверенной базе VIReYou:\n0,8 г белка на кг веса в день — минимальная норма для здоровых взрослых; для людей старше 65 лет PROT-AGE называет 1,0–1,2 г/кг.\nСсылка: https://fake-journal.example/123 DOI 10.9999/fake.123\n[USED_CARDS: sci_nutrition_protein_002, sci_nonexistent_999]',
             },
         });
 
@@ -230,6 +231,16 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
         expect(sources[0].id).toBe('sci_nutrition_protein_002');
         expect(sources[0].doi).toBe('10.1016/j.jamda.2013.05.021');
 
+        mockSendMessage.mockResolvedValueOnce({
+            response: { text: () => 'Неподтверждённое утверждение.\n[USED_CARDS: sci_nutrition_protein_002]' },
+        });
+        const unsupported = await talkToAssistant(
+            [{ role: 'user', content: 'Сколько белка нужно после 65 лет?' }],
+            {},
+            { consentGiven: false, enforceBetaCheck: true, lang: 'ru' }
+        );
+        expect(unsupported.sources).toEqual([]);
+
         // EN with 0 cards: must NOT claim verified EN cards and must return sources=[]
         mockKnowledgeCardFindMany.mockResolvedValueOnce([]);
         mockSendMessage.mockResolvedValueOnce({
@@ -240,7 +251,7 @@ describe('UX-003.2 Portal Assistant server-side ownership, beta gate, anti-tampe
             {},
             { consentGiven: false, profileConsentGiven: false, enforceBetaCheck: true, lang: 'en' }
         );
-        const enSysText = mockStartChat.mock.calls[1][0].systemInstruction.parts[0].text;
+        const enSysText = mockStartChat.mock.lastCall![0].systemInstruction.parts[0].text;
         expect(enSysText).toContain('0 verified cards available for lang=en');
         expect((enRes as any).sources).toEqual([]);
     });
