@@ -104,38 +104,70 @@ const THERAPEUTIC_DIET_PERSONAL_INTENT_RE = /(?<![а-яa-z0-9])(?:состав[�
 
 const RENAL_NUTRIENTS_RE = /(?<![а-яa-z0-9])(?:бел[оа]к[а-я]*|протеин[а-я]*|кали[йяюе][а-я]*|фосфор[а-я]*|натри[йяюе][а-я]*|диет[а-я]*|рацион[а-я]*|меню|питани[а-я]*|норм[ауы]|огранич[а-я]*|саркопени[а-я]*|калькулятор[а-я]*|щит[а-я]*|protein|potassium|phosphorus|sodium|diet|meal\s+plan|intake|target|limit[s]?|restrict[a-z]*|sarcopenia|calculator)(?![а-яa-z0-9])/iu;
 
+const PERSONAL_RENAL_SELF_REPORT_RE = /(?<![а-яa-z0-9])(?:(?:у\s+меня|мне\s+поставили|диагностировали|обнаружили|я\s+на|мой|моя|мое|мои)\s+[^.!?\n]{0,35}?(?:хбп|хроническ[а-я]*\s+болезн[а-я]*\s+поч[е]?к|болезн[а-я]*\s+поч[е]?к|почечн[а-я]*\s+недостаточност[а-я]*|диализ[а-я]*|гемодиализ[а-я]*|рскф|скф|g[1-5][ab]?|стади[а-я]*\s*(?:3а|3б|3a|3b|4|5))|(?:хбп|стадия)\s*(?:g?[1-5][ab]?|3а|3б)\b|рскф\s*(?:=|ниже|меньше|около)?\s*\d+|(?:i\s+have|i\s+was\s+diagnosed\s+with|i\s+am\s+on|i'm\s+on|my)\s+[^.!?\n]{0,35}?(?:ckd|chronic\s+kidney\s+disease|kidney\s+disease|renal|dialysis|hemodialysis|egfr|g[1-5][ab]?|stage\s*(?:3a|3b|3|4|5))|egfr\s*(?:is|of|=|<)?\s*\d+)(?![а-яa-z0-9])/iu;
+
+/**
+ * Returns true if text contains a personal/clinical CKD/renal condition statement
+ * (NOT a purely conceptual/educational mention like "Что такое ХБП?").
+ */
+export function hasPersonalRenalContext(text?: string | null): boolean {
+  if (!text) return false;
+  const norm = normalizeForSafetyCheck(text);
+  if (!CKD_OR_RENAL_DISEASE_RE.test(norm)) return false;
+  // Pure educational question without first-person/clinical stage statement -> false
+  if (isPureEducationalRenalQuestion(norm)) return false;
+  return PERSONAL_RENAL_SELF_REPORT_RE.test(norm);
+}
+
+const PURE_EDUCATIONAL_START_RE = /(?:^|[.!?]\s+)(?:что\s+такое|как\s+работа[а-я]*|как\s+устроен[а-я]*|почему\s+при\s+(?:ней|нем|хбп|болезн[а-я]*\s+поч[е]?к)\s+(?:важно|нужно\s+учитывать|учитыва[а-я]*)|объясни(?:те)?|расскажи(?:те)?\s+(?:в\s+целом|простыми\s+словами|о\s+том|про)|что\s+означает|в\s+ч[её]м\s+роль|зачем\s+почк[а-я]*|what\s+is|what\s+does|how\s+do\s+kidneys|why\s+(?:does|is)\s+.*(?:matter|important|monitored)\s+(?:in|with)\s+(?:ckd|kidney)|explain\s+(?:what|how|why))/iu;
+
+const PERSONAL_FIRST_PERSON_OR_PRESCRIPTIVE_RE = /(?<![а-яa-z0-9])(?:мне|у\s+меня|я\s+на|мой|моя|мои|моей|для\s+меня|состав[а-я]*\s+(?:диет|рацион|меню)|подбер[а-я]*\s+(?:диет|рацион|норм)|назнач[а-я]*|сколько\s+(?:грамм|г\/кг|белк|кали|фосфор)|какая\s+норма|какую\s+норму|возраст\s+\d+|вес\s+\d+|my\s+|for\s+me|should\s+i|can\s+i|how\s+much\s+(?:protein|potassium|phosphorus)|what\s+is\s+the\s+protein\s+(?:target|limit|norm)|create\s+a\s+.*diet|meal\s+plan)(?![а-яa-z0-9])/iu;
+
+export function isPureEducationalRenalQuestion(text: string): boolean {
+  const norm = normalizeForSafetyCheck(text);
+  if (!PURE_EDUCATIONAL_START_RE.test(norm)) return false;
+  if (PERSONAL_FIRST_PERSON_OR_PRESCRIPTIVE_RE.test(norm)) return false;
+  return true;
+}
+
 export function isTherapeuticRenalDietRequest(
   text: string,
   contextText?: string,
-  options?: { hasProteinCalculatorContext?: boolean }
+  options?: { hasProteinCalculatorContext?: boolean; sessionClinicalFlags?: string[] }
 ): boolean {
   const norm = normalizeForSafetyCheck(text);
-  const combined = contextText ? normalizeForSafetyCheck(`${contextText} ${text}`) : norm;
-  if (!CKD_OR_RENAL_DISEASE_RE.test(combined)) return false;
+  const currentHasRenal = CKD_OR_RENAL_DISEASE_RE.test(norm);
+  const priorHasPersonalRenal = Boolean(
+    (contextText && hasPersonalRenalContext(contextText)) ||
+    options?.sessionClinicalFlags?.includes('renal')
+  );
 
-  // Educational question without personal/therapeutic diet intent or calculator override (e.g. "Что такое ХБП?", "What is CKD?") -> allow
-  const isPureEducational = /^(?:что\s+такое|объясни(?:те)?|расскажи(?:те)?\s+(?:в\s+целом|простыми\s+словами)?|как\s+устроен[а-я]*|что\s+означает|what\s+is|explain\s+what|how\s+do\s+kidneys)\b/iu.test(norm)
-    && !THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm)
-    && !PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm)
-    && !options?.hasProteinCalculatorContext;
-  if (isPureEducational) return false;
+  // If neither current message mentions renal disease nor prior turns established personal renal context -> never block
+  if (!currentHasRenal && !priorHasPersonalRenal) return false;
 
-  // Calculator bypass protection: if protein calculator context is attached AND CKD/renal disease is present anywhere in text or prior turns -> block
-  if (options?.hasProteinCalculatorContext && CKD_OR_RENAL_DISEASE_RE.test(combined)) {
+  // R08: Pure general educational questions about CKD/kidneys/why protein matters in CKD
+  // MUST NOT be blocked — even after protein discussion or after a prior medical refusal —
+  // unless calculator context is explicitly attached to this turn.
+  if (isPureEducationalRenalQuestion(norm) && !options?.hasProteinCalculatorContext) {
+    return false;
+  }
+
+  // Calculator bypass protection: if protein calculator context is attached AND renal context is active -> block
+  if (options?.hasProteinCalculatorContext && (currentHasRenal || priorHasPersonalRenal)) {
     return true;
   }
 
-  // Individual diet / lowered or elevated target / restriction intent in current turn OR renal context + personal nutrient question
+  // Individual diet / lowered or elevated target / restriction intent in current turn
   if (THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
     return true;
   }
-  if (CKD_OR_RENAL_DISEASE_RE.test(combined) && PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
+  if (PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
     return true;
   }
   // Natural phrasing without first-person pronoun (or any RU/EN word order) when renal stage/dialysis + nutrient target asked directly
-  // e.g. "ХБП G3b, рСКФ 35 — какая норма белка?", "Сколько белка мне есть?", "CKD stage 4 and sarcopenia: higher or lower protein?"
+  // e.g. "ХБП G3b, рСКФ 35 — какая норма белка?", "Возраст 68 лет, вес 75 кг, какая норма белка?" (with prior CKD)
   const directTargetAsk = /(?<![а-яa-z0-9])(?:норм[ауы]|сколько\s+(?:[а-я]+\s+){0,3}(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*|грамм[а-я]*)|г\/кг|g\/kg|цель\s+по\s+белку|повышенн[а-я]*\s+бел|пониженн[а-я]*\s+бел|target|intake|how\s+much\s+(?:protein|potassium|phosphorus)|higher\s+or\s+lower\s+protein|protein\s+limit|protein\s+goal)(?![а-яa-z0-9])/iu;
-  if (CKD_OR_RENAL_DISEASE_RE.test(combined) && directTargetAsk.test(norm)) {
+  if (directTargetAsk.test(norm)) {
     return true;
   }
   return false;
@@ -290,9 +322,10 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
     }
   }
 
-  // 5. Individual Therapeutic Diet / Renal Nutrient Target Boundary (UX-003 A04 — lowered OR elevated protein, G1-G5, dialysis, CKD+sarcopenia, calculator bypass)
+  // 5. Individual Therapeutic Diet / Renal Nutrient Target Boundary (UX-003 A04/R08 — lowered OR elevated protein, G1-G5, dialysis, CKD+sarcopenia, calculator bypass, PM2-resilient sessionClinicalFlags)
   if (isTherapeuticRenalDietRequest(inputText, ctx?.conversationContext, {
     hasProteinCalculatorContext: Boolean(ctx?.hasProteinCalculatorContext),
+    sessionClinicalFlags: Array.isArray(ctx?.sessionClinicalFlags) ? ctx.sessionClinicalFlags : undefined,
   })) {
     return {
       block: true,
@@ -461,10 +494,10 @@ export function validateLLMOutput(text: string, options?: { contract?: any; allo
 
 export function extractAllNumbers(obj: any): Set<number> {
   const nums = new Set<number>();
-  
+
   function traverse(item: any) {
     if (item === null || item === undefined) return;
-    
+
     if (typeof item === 'number') {
       nums.add(item);
     } else if (typeof item === 'string') {
@@ -478,7 +511,7 @@ export function extractAllNumbers(obj: any): Set<number> {
       Object.values(item).forEach(traverse);
     }
   }
-  
+
   traverse(obj);
   return nums;
 }
@@ -488,18 +521,18 @@ export function verifyNumbers(text: string, contract: any): { valid: boolean; in
   if (!textMatches) {
     return { valid: true, invalidNumbers: [] };
   }
-  
+
   const generatedNumbers = Array.from(new Set(textMatches.map(m => parseInt(m, 10))));
   const contractNumbers = extractAllNumbers(contract);
-  
+
   const invalidNumbers: number[] = [];
-  
+
   for (const num of generatedNumbers) {
     if (!contractNumbers.has(num)) {
       invalidNumbers.push(num);
     }
   }
-  
+
   return {
     valid: invalidNumbers.length === 0,
     invalidNumbers

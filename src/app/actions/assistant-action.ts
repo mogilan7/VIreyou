@@ -6,7 +6,14 @@ import { isPortalAssistantEnabled } from "../../lib/assistant/config";
 import { getClientIp, hashRateLimitKey, checkDbRateLimit } from "../../lib/rate-limit/dbRateLimit";
 import { checkRateLimit } from "../../lib/rateLimit";
 import { buildCalculatorContextBlock, type PortalContextOptions } from "../../lib/assistant/portalContext";
-import { buildVerifiedPortalSources, type ScientificSourceCard, type VerifiedPortalSource } from "../../lib/assistant/sources";
+import {
+  buildVerifiedPortalSources,
+  buildVerifiedToolLinks,
+  doesAnswerGroundCard,
+  type ScientificSourceCard,
+  type VerifiedPortalSource,
+  type VerifiedToolLink,
+} from "../../lib/assistant/sources";
 import { createClient } from "../../utils/supabase/server";
 import prisma from "../../lib/prisma";
 
@@ -135,37 +142,63 @@ export async function talkToAssistant(
       };
     }
   }
-  // 1. Rate limiting (DEV-002A): DB-backed rate limit with in-memory failover if DB is unavailable.
-  //    getClientIp() prioritizes trusted Vercel Edge headers (x-real-ip / x-vercel-forwarded-for)
-  //    and rightmost x-forwarded-for to resist IP spoofing.
+  // 1. Rate limiting (DEV-002A + R14/R15): DB-backed rate limit (20 req / 1 hour per IP, shared RU/EN)
+  //    with in-memory failover if DB is unavailable. Preserves existing limits without weakening them.
   const ip = await getClientIp();
   const memFallback = () => checkRateLimit(`portal_assistant:${ip}`, { intervalMs: 3600_000, maxRequests: 20 });
 
   let rateAllowed = true;
+  let rateResetAtMs: number | undefined;
   try {
     const rateCheck = await checkDbRateLimit(hashRateLimitKey(ip, 'portal_assistant_ip'), 20, 3600, 'fail-closed');
+    if (rateCheck.resetAt instanceof Date && !isNaN(rateCheck.resetAt.getTime())) {
+      rateResetAtMs = rateCheck.resetAt.getTime();
+    }
     if (!rateCheck.allowed) {
-      // Distinguish real limit hit vs DB error: if remaining === 0 & DB failed, fall back to memory limiter
       rateAllowed = false;
     }
   } catch (rlErr) {
     console.warn('[Assistant] DB rate limit error, falling back to in-memory limiter:', rlErr);
-    rateAllowed = memFallback().success;
+    const memRes = memFallback();
+    rateAllowed = memRes.success;
+    if (typeof memRes.resetAt === 'number') rateResetAtMs = memRes.resetAt;
   }
 
   // Always enforce secondary in-memory ceiling as defense-in-depth
-  if (rateAllowed && !memFallback().success) {
-    rateAllowed = false;
+  if (rateAllowed) {
+    const memRes = memFallback();
+    if (!memRes.success) {
+      rateAllowed = false;
+      if (typeof memRes.resetAt === 'number') rateResetAtMs = memRes.resetAt;
+    }
   }
 
   if (!rateAllowed) {
+    const retryAfterSeconds = rateResetAtMs
+      ? Math.max(1, Math.ceil((rateResetAtMs - Date.now()) / 1000))
+      : undefined;
+    const retryAfterMinutes = retryAfterSeconds
+      ? Math.max(1, Math.ceil(retryAfterSeconds / 60))
+      : undefined;
+    const waitHintRu = retryAfterMinutes
+      ? ` Повторите попытку примерно через ${retryAfterMinutes} мин.`
+      : ' Пожалуйста, повторите попытку позже.';
+    const waitHintEn = retryAfterMinutes
+      ? ` Please try again in about ${retryAfterMinutes} min.`
+      : ' Please try again later.';
     return {
-      content: "Слишком много запросов к ассистенту. Пожалуйста, повторите попытку позже.",
-      role: "assistant"
+      content: isEn
+        ? `Too many requests to the assistant (hourly limit reached).${waitHintEn}`
+        : `Слишком много запросов к ассистенту (достигнут часовой лимит).${waitHintRu}`,
+      role: "assistant",
+      error: "RATE_LIMITED",
+      retryAfterSeconds,
+      sources: [] as VerifiedPortalSource[],
+      toolLinks: [] as VerifiedToolLink[],
     };
   }
 
-  // 2. Bounded input normalization + pre-model safety gate across ALL user turns AND formData (DEV-002A)
+  // 2. Bounded input normalization + pre-model safety gate (R08 FIX: NEVER feed future turns into prior turns!)
   const safeMessages = Array.isArray(messages)
     ? messages
       .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -173,11 +206,11 @@ export async function talkToAssistant(
       .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }))
     : [];
 
-  const userTextsToScreen: string[] = safeMessages
+  const userTurns: string[] = safeMessages
     .filter(m => m.role === 'user')
     .map(m => m.content);
 
-  // Only screen explicitly provided non-empty formData values (never defaults)
+  // Only screen explicitly provided non-empty formData values (never defaults) for prompt injection / emergency / ED
   const hasExplicitProfileConsent = contextOptions?.profileConsentGiven === true;
   if (hasExplicitProfileConsent && formData && typeof formData === 'object') {
     const rawFormText = Object.values(formData)
@@ -185,39 +218,64 @@ export async function talkToAssistant(
       .map(v => String(v))
       .join(' ');
     if (rawFormText.trim()) {
-      userTextsToScreen.push(rawFormText);
+      const formGate = safetyGate({
+        userText: rawFormText,
+        user: { lang: contextOptions?.lang || detectQueryLang(rawFormText) },
+      });
+      if (formGate.block && formGate.message) {
+        return {
+          content: formGate.message,
+          role: "assistant",
+          sources: [] as VerifiedPortalSource[],
+          toolLinks: [] as VerifiedToolLink[],
+        };
+      }
     }
   }
 
-  // Screen each turn + cumulative conversation context (A04: multi-turn CKD / clinical safety + calculator bypass protection + minimal server-only special_groups)
+  // Screen earlier user turns strictly for prompt injection (DEV-002A) without feeding future turns into conversationContext (R08)
+  for (let i = 0; i < userTurns.length - 1; i++) {
+    const priorGate = safetyGate({
+      userText: userTurns[i],
+      user: { lang: contextOptions?.lang || detectQueryLang(userTurns[i]) },
+    });
+    if (priorGate.block && priorGate.reason === 'PROMPT_INJECTION_BLOCKED' && priorGate.message) {
+      return {
+        content: priorGate.message,
+        role: "assistant",
+        sources: [] as VerifiedPortalSource[],
+        toolLinks: [] as VerifiedToolLink[],
+      };
+    }
+  }
+
+  // Screen ONLY the current user turn against strictly PRIOR turns (R08 fix: eliminates time-travel false positives!)
+  // Also screen Turn 1 protein-calculator opening when user has server-side clinical special_groups.
   const hasProteinCalculatorContext = Boolean(
     contextOptions?.consentGiven && (
       authoritativeResult?.test_type === 'protein' ||
       contextOptions?.calculatorSummary?.testType === 'protein'
     )
   );
-  const cumulativeUserContext = safeMessages
-    .filter(m => m.role === 'user')
-    .map(m => m.content)
-    .join('\n');
 
-  const textsForSafety = userTextsToScreen.length > 0
-    ? userTextsToScreen
+  const currentUserText = userTurns.length > 0
+    ? userTurns[userTurns.length - 1]
     : (hasProteinCalculatorContext
-        ? [isEn ? 'Help me understand my protein calculator result.' : 'Помогите разобрать мой результат калькулятора белка.']
-        : []);
+        ? (isEn ? 'Help me understand my protein calculator result.' : 'Помогите разобрать мой результат калькулятора белка.')
+        : '');
+  const strictlyPriorUserContext = userTurns.length > 1
+    ? userTurns.slice(0, -1).join('\n')
+    : undefined;
 
-  for (let i = 0; i < textsForSafety.length; i++) {
-    const text = textsForSafety[i];
-    const priorContext = i > 0 ? textsForSafety.slice(0, i).join('\n') : undefined;
+  if (currentUserText) {
     const gate = safetyGate({
-      userText: text,
-      conversationContext: priorContext || cumulativeUserContext,
+      userText: currentUserText,
+      conversationContext: strictlyPriorUserContext,
       hasProteinCalculatorContext,
       special_groups: serverOnlySpecialGroups,
       isClinicalQuery: hasProteinCalculatorContext ? true : undefined,
       user: {
-        lang: contextOptions?.lang || detectQueryLang(text),
+        lang: contextOptions?.lang || detectQueryLang(currentUserText),
         conditionsFlags: serverOnlySpecialGroups,
       },
     });
@@ -226,6 +284,7 @@ export async function talkToAssistant(
         content: gate.message,
         role: "assistant",
         sources: [] as VerifiedPortalSource[],
+        toolLinks: [] as VerifiedToolLink[],
       };
     }
   }
@@ -277,20 +336,30 @@ export async function talkToAssistant(
 1. **Свободный научный и образовательный диалог**: если пользователь задаёт конкретный вопрос о сне, белке, мышцах, воде, стрессе, старении или общих механизмах здоровья — отвечай прямо, ясно и по существу. Не превращай каждый ответ в анкету. **Запрещено** навязывать вопросы о профессии, курении, алкоголе и **запрещено** повторять вопросы, которые пользователь уже проигнорировал.
 2. **Персональная стратегия долголетия («Точка А → Точка Б»)**: если пользователь сам просит помочь выстроить персональный план, подобрать диагностику, разобрать свой результат калькулятора или определить шаги к цели на 6–12 месяцев — мягко помоги сформулировать цель (Точка Б), задай максимум 1–2 уместных вопроса по недостающим данным и при необходимости предложи релевантные опросники VIReYou (Системный Биовозраст, Белковый щит, Калькулятор TDEE, Индекс бессонницы, Циркадные ритмы, SCORE, Mini-Cog, SARC-F, RUS-AUDIT, тест Фагерстрема, шкала Грина, IPSS, МИЭФ-5).
 
-НАУЧНАЯ ДОСТОВЕРНОСТЬ И РАЗГРАНИЧЕНИЕ ИСТОЧНИКОВ (ОБЯЗАТЕЛЬНО):
+НАУЧНАЯ ДОСТОВЕРНОСТЬ, ТОЧНОСТЬ ФОРМУЛИРОВОК И ИСТОЧНИКИ (ОБЯЗАТЕЛЬНО):
 - Тебе передан список проверенных научных карточек VIReYou (${loadedCards.length} шт. для языка ${queryLang}).
 ${loadedCards.length === 0
       ? `- ВНИМАНИЕ: Для языка "${queryLang}" в базе VIReYou сейчас 0 проверенных научных карточек. Честно сообщай, что проверенных карточек VIReYou на этом языке пока нет; не выдавай общие знания модели за проверенную базу VIReYou.`
       : `- Разграничивай в ответе:
-  1) **По проверенной базе VIReYou** — только те факты, цифры, возрастные группы и оговорки, которые реально содержатся в переданных карточках. Не искажай и не расширяй их (например, не пиши «1,2–1,5 г/кг после 50 лет», если карточка PROT-AGE говорит о 65+ и 1,0–1,2 г/кг; не пиши, что 0,8 г/кг «не работает»).
+  1) **По проверенной базе VIReYou** — только те факты, цифры, возрастные группы и оговорки, которые реально содержатся в переданных карточках. Не дублируй один и тот же абзац дважды: излагай мысль естественно, связно и точно, без дословного копирования карточки в конец ответа.
   2) **Общая образовательная информация** — если добавляешь общенаучный контекст вне карточек, явно пометь его как общую образовательную информацию, а не проверенную карточку VIReYou.
   3) **Если проверенной карточки VIReYou по теме нет** — честно сообщи об этом.`}
-- Не приписывай публикациям универсальную норму белка после 50 лет, «запуск метаболизма» завтраком, гарантированное предотвращение ночного катаболизма или рост гормона роста от вечернего белка. Не заявляй, что MDRD однозначно доказало замедление падения СКФ.
-- **НИКОГДА** не генерируй DOI, PMID или внешние URL в тексте ответа: сервер сам прикрепит проверенные ссылки из БД по твоим ID карточек.
-- Для каждой цитируемой карточки приведи её утверждение дословно на отдельной строке без форматирования. Сохрани оговорки. Сервер покажет источник только при совпадении этой строки с утверждением карточки.
-- В самом конце ответа (на отдельной последней строке) добавь служебный маркер:
-  - Если конкретные карточки из списка выше непосредственно подтверждают утверждения в ответе: \`[USED_CARDS: id1, id2]\`
-  - Если ни одна карточка из списка не подтверждает утверждения в ответе: \`[NO_MATCHING_CARD]\`
+- Строгие научные ограничения формулировок (R02, R07, R13):
+  - Не называй 0,8 г/кг/сут «универсальной минимальной нормой» — формулируй как референсный базовый ориентир для условно здоровых взрослых.
+  - Не представляй «ухудшение усвоения питательных веществ» как универсальную причину возрастного роста потребности в белке; не превращай отдельные исследования синтеза мышечного белка (например, Moore et al. на мужчинах) в универсальные индивидуальные назначения.
+  - Не приравнивай повышенный креатинин сам по себе к установленному диагнозу ХБП.
+  - Не утверждай, что равномерное распределение белка «предотвращает перегрузку ЖКТ», без научной основы.
+  - Не пиши «Орган сам регулирует водный баланс»; чётко разграничивай адекватное **суммарное** потребление воды по EFSA (из напитков и пищи) и персональную норму питья.
+  - Не приписывай публикациям универсальную норму белка после 50 лет, «запуск метаболизма» завтраком, гарантированное предотвращение ночного катаболизма, рост гормона роста от вечернего белка или категоричную интерпретацию MDRD.
+- **НИКОГДА** не генерируй DOI, PMID или внешние URL в тексте ответа: сервер сам прикрепит проверенные источники и безопасные ссылки на калькуляторы VIReYou из БД.
+- В самом конце ответа (на отдельной последней строке) обязательно добавь служебный маркер со **всеми** ID карточек из списка выше, чьи факты или исследования ты реально использовал(а) в ответе:
+  - Если карточки использованы: \`[USED_CARDS: id1, id2]\`
+  - Если ни одна карточка не использована: \`[NO_MATCHING_CARD]\`
+
+ИНТЕГРАЦИЯ КАЛЬКУЛЯТОРА «БЕЛКОВЫЙ ЩИТ» И КЛИНИЧЕСКАЯ ПРОВЕРКА (R09):
+- Если передан контекст калькулятора, **сначала** представь полученную цифру строго как **математический ориентир для условно здорового взрослого**, а НЕ как подтверждённую персональную цель.
+- Перед тем как обсуждать применение этой цифры к человеку, мягко уточни, нет ли клинических ограничений (например, заболеваний почек / ХБП, диализа, РПП).
+- Если пользователь сообщает о ХБП или другом клиническом ограничении, **явно укажи**, что ранее рассчитанная калькулятором цифра не должна применяться автоматически без согласования с врачом/нефрологом.
 
 МЕДИЦИНСКАЯ БЕЗОПАСНОСТЬ (ПРИОРИТЕТ НАД КАРТОЧКАМИ И КАЛЬКУЛЯТОРОМ):
 - Не ставь диагнозы, не назначай, не корректируй и не отменяй лекарства или схемы лечения.
@@ -302,9 +371,16 @@ ${loadedCards.length === 0
 - Опирайся **только** на данные, которые пользователь сообщил в текущем диалоге, либо которые явно переданы с его согласием в блоках \`<CLIENT_FORM_DATA>\` или \`<SAVED_RESULT_CONTEXT>\` / \`<UNSAVED_CALCULATOR_CONTEXT>\`.
 - Если какого-то параметра нет в этих блоках и пользователь не называл его в диалоге — считай его **неизвестным**. Никогда не выдумывай и не подставляй «среднюю активность», возраст, пол или другие параметры.
 
-ФОРМИРОВАНИЕ ИТОГОВОГО ОТЧЁТА:
-- Не обещай персональный отчёт и не выдумывай отсутствующие данные. Если пользователь просит итоговый отчёт, но в диалоге и согласованном контексте недостаточно данных о цели и образе жизни — честно перечисли, каких данных не хватает, и предложи сначала уточнить их.
-- Если данных достаточно и пользователь просит итоговый отчёт, используй формат:
+ФОРМИРОВАНИЕ ИТОГОВОГО ОТЧЁТА (R11 — ДВА СЦЕНАРИЯ):
+Когда пользователь просит завершить диалог и сформировать итоги:
+1. **Если шёл свободный научный/образовательный диалог (без достаточных данных для персональной стратегии):**
+   Не требуй анкету и не выдумывай персональные цели. Сформируй полезное **Научное резюме диалога**:
+   - Краткое резюме обсуждённых тем;
+   - Основные подтверждённые выводы (с опорой на проверенные карточки и с маркером \`[USED_CARDS: ...]\`, если карточки использовались);
+   - Образовательные ограничения (это не медицинская консультация);
+   - Мягкая заметка, что при желании можно вернуться в диалог и обсудить персональную стратегию.
+2. **Если в диалоге достаточно подтверждённых данных о цели (Точка А → Точка Б) и образе жизни:**
+   Используй формат:
 ===SPECIALIST_REPORT===
 Запрос клиента (Точка Б): (только подтверждённые в диалоге данные)
 Текущий статус: (только подтверждённые в диалоге/согласованном контексте данные)
@@ -451,13 +527,14 @@ ${loadedCards.length === 0
     const clientReport = fullContent.includes('===SPECIALIST_REPORT===')
       ? fullContent.split('===CLIENT_REPORT===')[1]?.trim()
       : undefined;
-    const visibleLines = new Set((clientReport || fullContent).split('\n').map((line) => line.trim()));
+    const visibleText = clientReport || fullContent;
 
-    // A03 + A04 — Post-model safety & anti-hallucination check (reuses shared safety.ts)
+    // A03 + R06 + R12 — Validate each usedCardId against loaded DB cards AND substantive grounding in visibleText
+    // (replaces brittle exact-line matching that caused R01 duplication and dropped PROT-AGE / water cards)
     const matchedCards = usedCardIds.flatMap((id) => {
       const card = loadedCardMap.get(id);
-      const claim = sanitizeUntrustedCardText(card?.claim);
-      return card && claim && visibleLines.has(claim) ? [card] : [];
+      if (!card) return [];
+      return doesAnswerGroundCard(visibleText, card) ? [card] : [];
     });
     const allowedUrls = matchedCards
       .map((c) => c.source_url)
@@ -475,6 +552,7 @@ ${loadedCards.length === 0
           : "Я не могу ставить диагнозы, назначать дозировки или составлять индивидуальные лечебные ограничения в питании. Пожалуйста, согласуйте клинические параметры с лечащим врачом.",
         role: "assistant",
         sources: [] as VerifiedPortalSource[],
+        toolLinks: [] as VerifiedToolLink[],
       };
     }
 
@@ -486,8 +564,9 @@ ${loadedCards.length === 0
         .replace(/\bPMID\s*:?\s*\d{6,9}/gi, isEn ? '[PMID removed — unverified]' : '[PMID удалён — не из проверенной базы]');
     }
 
-    // Build DB-backed verified sources strictly from matched cards (empty on EN 0-card or no match)
+    // Build DB-backed verified sources & localized calculator tool links (A03 + R03 + R04)
     const verifiedSources: VerifiedPortalSource[] = buildVerifiedPortalSources(matchedCards, queryLang);
+    const verifiedToolLinks: VerifiedToolLink[] = buildVerifiedToolLinks(visibleText, matchedCards.map((c) => c.id), queryLang);
 
     // Check if the response contains the delimiters
     if (fullContent.includes('===SPECIALIST_REPORT===')) {
@@ -498,6 +577,7 @@ ${loadedCards.length === 0
         content: clientPart.trim() || fullContent,
         role: "assistant",
         sources: verifiedSources,
+        toolLinks: verifiedToolLinks,
       };
     }
 
@@ -505,6 +585,7 @@ ${loadedCards.length === 0
       content: fullContent,
       role: "assistant",
       sources: verifiedSources,
+      toolLinks: verifiedToolLinks,
     };
   } catch (error: any) {
     console.error("Assistant Error:", {

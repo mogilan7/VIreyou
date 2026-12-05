@@ -3419,6 +3419,7 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
     const dlg: 'ru' | 'en' = lang === 'en' ? 'en' : 'ru';
     // Keep the dialog alive (rolling TTL) — also re-creates it if it expired while this message waited in the queue
     let turnNumber = 1;
+    let sessionClinicalFlags: string[] = [];
     try {
         let rec = await assistantSessions.touch(user.id);
         if (!rec) {
@@ -3427,6 +3428,15 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
             rec = await assistantSessions.touch(user.id);
         }
         turnNumber = rec?.turns || 1;
+        if (rec?.clinicalRenalFlag) {
+            sessionClinicalFlags = ['renal'];
+        }
+        // Persist non-PII ephemeral 15m renal flag on active session if user reports CKD/renal condition (survives PM2 restart; NO medical text stored)
+        const { hasPersonalRenalContext } = await import('../src/lib/assistant/safety');
+        if (hasPersonalRenalContext(queryText)) {
+            await assistantSessions.markRenalClinicalFlag(user.id).catch(() => {});
+            if (!sessionClinicalFlags.includes('renal')) sessionClinicalFlags.push('renal');
+        }
     } catch (e: any) {
         console.warn('[DIALOG] session touch failed:', e?.message);
     }
@@ -3446,6 +3456,7 @@ async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: st
             mode: 'ask',
             userQuery: queryText,
             conversationContext,
+            sessionClinicalFlags,
             lang: (lang === 'en' ? 'en' : 'ru')
         });
 

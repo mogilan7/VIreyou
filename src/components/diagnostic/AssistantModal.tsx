@@ -22,7 +22,7 @@ import { saveTestResult } from '@/actions/save-test';
 import { getCurrentPortalUtm, trackEvent } from '@/lib/analytics';
 import { buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { isSafeHref } from '@/lib/assistant/safeLink';
-import type { VerifiedPortalSource } from '@/lib/assistant/sources';
+import type { VerifiedPortalSource, VerifiedToolLink } from '@/lib/assistant/sources';
 import {
   buildTransparentContextPreview,
   type PortalCalculatorContext,
@@ -41,6 +41,61 @@ interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
   sources?: VerifiedPortalSource[];
+  toolLinks?: VerifiedToolLink[];
+}
+
+// R05: Tab-scoped volatile sessionStorage (30-min rolling TTL, NEVER localStorage/URL/analytics)
+const SESSION_STORAGE_TTL_MS = 30 * 60 * 1000;
+function getSessionStorageKey(locale: string): string {
+  return `vireyou_assistant_session_v1:${locale}`;
+}
+interface PersistedTabDialog {
+  step: 0 | 1 | 2;
+  messages: Message[];
+  activeContextApproved: boolean;
+  profileContextApproved: boolean;
+  skipContext: boolean;
+  expiresAt: number;
+}
+function loadTabDialog(locale: string): PersistedTabDialog | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(getSessionStorageKey(locale));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedTabDialog;
+    if (!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= Date.now()) {
+      window.sessionStorage.removeItem(getSessionStorageKey(locale));
+      return null;
+    }
+    if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function saveTabDialog(locale: string, data: Omit<PersistedTabDialog, 'expiresAt'>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (data.step === 0 || data.messages.length === 0) {
+      window.sessionStorage.removeItem(getSessionStorageKey(locale));
+      return;
+    }
+    const payload: PersistedTabDialog = {
+      ...data,
+      expiresAt: Date.now() + SESSION_STORAGE_TTL_MS,
+    };
+    window.sessionStorage.setItem(getSessionStorageKey(locale), JSON.stringify(payload));
+  } catch {
+    // ignore storage quota/privacy-mode errors cleanly
+  }
+}
+function clearTabDialog(locale: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(getSessionStorageKey(locale));
+  } catch {
+    // ignore
+  }
 }
 
 const SAFE_MARKDOWN_ELEMENTS = [
@@ -197,6 +252,55 @@ export default function AssistantModal({
     return () => { cancelled = true; };
   }, [isOpen]);
 
+  // R05: Restore active tab-scoped dialog on open (unless a new calculator context consent is explicitly requested)
+  useEffect(() => {
+    if (!isOpen) return;
+    if (messages.length === 0 && !initialContext) {
+      const saved = loadTabDialog(locale);
+      if (saved) {
+        setStep(saved.step);
+        setMessages(saved.messages);
+        setActiveContextApproved(saved.activeContextApproved);
+        setProfileContextApproved(saved.profileContextApproved);
+        setSkipContext(saved.skipContext);
+      }
+    }
+  }, [isOpen, locale, initialContext]);
+
+  // R05: Keep volatile tab-scoped sessionStorage synced while dialog is active
+  useEffect(() => {
+    if (step >= 1 && messages.length > 0) {
+      saveTabDialog(locale, {
+        step,
+        messages,
+        activeContextApproved,
+        profileContextApproved,
+        skipContext,
+      });
+    }
+  }, [locale, step, messages, activeContextApproved, profileContextApproved, skipContext]);
+
+  const resetDialog = () => {
+    clearTabDialog(locale);
+    setStep(0);
+    setMessages([]);
+    setInputMessage('');
+    setActiveContextApproved(false);
+    setProfileContextApproved(false);
+    setContextConsentChecked(false);
+    setSkipContext(false);
+    setSaveSuccess(false);
+    setFormData({
+      age: '',
+      sex: '',
+      height: '',
+      weight: '',
+      waist: '',
+      hips: '',
+      activity: '',
+    });
+  };
+
   if (!isOpen) return null;
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -249,7 +353,12 @@ export default function AssistantModal({
     try {
       const explicitForm = getExplicitFormData(withProfileForm);
       const response = await talkToAssistant([], explicitForm, buildContextPayload(withContext, withProfileForm));
-      setMessages([{ role: 'assistant', content: response.content, sources: (response as any).sources || [] }]);
+      setMessages([{
+        role: 'assistant',
+        content: response.content,
+        sources: (response as any).sources || [],
+        toolLinks: (response as any).toolLinks || [],
+      }]);
     } catch {
       setMessages([
         {
@@ -288,7 +397,12 @@ export default function AssistantModal({
       );
       setMessages([
         ...updatedMessages,
-        { role: 'assistant', content: response.content, sources: (response as any).sources || [] },
+        {
+          role: 'assistant',
+          content: response.content,
+          sources: (response as any).sources || [],
+          toolLinks: (response as any).toolLinks || [],
+        },
       ]);
     } catch {
       setMessages([
@@ -325,7 +439,12 @@ export default function AssistantModal({
       );
       setMessages([
         ...updatedMessages,
-        { role: 'assistant', content: response.content, sources: (response as any).sources || [] },
+        {
+          role: 'assistant',
+          content: response.content,
+          sources: (response as any).sources || [],
+          toolLinks: (response as any).toolLinks || [],
+        },
       ]);
       setStep(2);
     } catch {
@@ -568,7 +687,14 @@ export default function AssistantModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setSkipContext(true); setContextConsentChecked(false); }}
+                  onClick={() => {
+                    setSkipContext(true);
+                    setContextConsentChecked(false);
+                    setActiveContextApproved(false);
+                    setProfileContextApproved(false);
+                    clearTabDialog(locale);
+                    startAssistant(false, false);
+                  }}
                   className="w-full py-3 px-4 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-2xl font-semibold text-xs sm:text-sm transition-colors"
                 >
                   {isRu ? 'Продолжить без передачи результата' : 'Continue without sharing result'}
@@ -678,13 +804,34 @@ export default function AssistantModal({
                                 )}
                                 {src.limitations && (
                                   <div className="text-[11px] text-amber-800 mt-0.5">
-                                    ⚠️ {isRu ? 'Ограничения: ' : 'Limitations: '}
+                                    ⚠️ {isRu ? 'Ограничение исходной публикации: ' : 'Original publication limitation: '}
                                     {src.limitations}
+                                  </div>
+                                )}
+                                {src.assistantClinicalNote && (
+                                  <div className="text-[11px] text-[#1B3B2B] font-medium bg-emerald-50/80 border border-emerald-200/70 rounded-lg px-2 py-1 mt-1">
+                                    🛡️ {src.assistantClinicalNote}
                                   </div>
                                 )}
                               </li>
                             ))}
                           </ul>
+                        </div>
+                      )}
+                      {msg.role === 'assistant' && Array.isArray(msg.toolLinks) && msg.toolLinks.length > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap gap-2">
+                          {msg.toolLinks.filter((t) => isSafeHref(t.href)).map((tool) => (
+                            <a
+                              key={tool.slug}
+                              href={tool.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => trackEvent('assistant_related_tool_click', { channel: 'portal', tool_slug: tool.slug })}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B3B2B] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl px-2.5 py-1 transition-colors"
+                            >
+                              🔗 {tool.label}
+                            </a>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -702,7 +849,7 @@ export default function AssistantModal({
               </div>
 
               <div className="border-t border-slate-200 pt-3 space-y-2.5 shrink-0">
-                <div className="flex justify-between items-center px-1">
+                <div className="flex justify-between items-center gap-2 px-1">
                   <button
                     type="button"
                     onClick={triggerFinish}
@@ -710,7 +857,15 @@ export default function AssistantModal({
                     disabled={loading || messages.length < 3}
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    {isRu ? 'Завершить и получить отчёт' : 'Finish & Get Summary'}
+                    {isRu ? 'Завершить и получить итоги' : 'Finish & Get Summary'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetDialog}
+                    disabled={loading}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 disabled:opacity-40"
+                  >
+                    {isRu ? 'Новый диалог' : 'New chat'}
                   </button>
                 </div>
 
@@ -760,15 +915,47 @@ export default function AssistantModal({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800">
+              <div className="flex-1 overflow-y-auto space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800">
                 {messages.length > 0 && (
-                  <SafeAssistantMarkdown
-                    content={messages[messages.length - 1].content.split('===RECOMMENDED_TEST_IDS===')[0].trim()}
-                  />
+                  <>
+                    <SafeAssistantMarkdown
+                      content={messages[messages.length - 1].content.split('===RECOMMENDED_TEST_IDS===')[0].trim()}
+                    />
+                    {Array.isArray(messages[messages.length - 1].sources) && (messages[messages.length - 1].sources?.length || 0) > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[#1B3B2B]">
+                          {isRu ? '📚 Проверенные источники VIReYou' : '📚 Verified VIReYou Sources'}
+                        </div>
+                        <ul className="space-y-1 text-xs text-slate-700">
+                          {messages[messages.length - 1].sources!.map((src) => (
+                            <li key={src.id}>
+                              <span className="font-medium text-slate-900">{src.title}</span>
+                              {src.year ? ` (${src.year})` : ''}
+                              {src.url && isSafeHref(src.url) && (
+                                <>
+                                  {' '}
+                                  <a href={src.url} target="_blank" rel="noopener noreferrer" className="text-[#1B3B2B] font-semibold underline">
+                                    {src.doi ? `DOI: ${src.doi}` : (isRu ? 'Источник' : 'Source')}
+                                  </a>
+                                </>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
               <div className="flex flex-col gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="w-full py-3 rounded-2xl font-semibold text-sm border border-[#1B3B2B] text-[#1B3B2B] hover:bg-emerald-50 transition-colors"
+                >
+                  {isRu ? 'Продолжить диалог' : 'Continue conversation'}
+                </button>
                 <button
                   type="button"
                   onClick={handleSaveToRecommendations}
@@ -790,13 +977,22 @@ export default function AssistantModal({
                   <Activity className="w-4 h-4" />
                   {isRu ? 'Перейти в @vireyou_bot' : 'Continue in @vireyou_bot'}
                 </a>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-full py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-900"
-                >
-                  {isRu ? 'Закрыть окно' : 'Close'}
-                </button>
+                <div className="flex justify-center gap-4 pt-1">
+                  <button
+                    type="button"
+                    onClick={resetDialog}
+                    className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                  >
+                    {isRu ? 'Начать новый диалог' : 'Start new chat'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                  >
+                    {isRu ? 'Закрыть окно' : 'Close'}
+                  </button>
+                </div>
               </div>
             </div>
           )}

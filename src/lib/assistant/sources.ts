@@ -74,14 +74,33 @@ function formatSingleStudy(card: ScientificSourceCard, lang: 'ru' | 'en'): strin
     return lines.join('\n');
 }
 
+/**
+ * Splits related_content compatibly with both legacy newline/semicolon strings
+ * and `import-knowledge-cards.ts` comma-space joined entries (R12), without changing DB format.
+ */
+export function splitRelatedContent(raw?: string | null): string[] {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    // Split by newline/semicolon, OR by comma followed by a markdown link / URL / relative path
+    const chunks = trimmed
+        .split(/\n|;|,\s*(?=\[|https?:\/\/|\/)/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    for (const chunk of chunks) {
+        if (seen.has(chunk)) continue;
+        seen.add(chunk);
+        out.push(chunk);
+    }
+    return out;
+}
+
 function extractRelatedTools(cards: ScientificSourceCard[]): string[] {
     const seen = new Set<string>();
     const items: string[] = [];
     for (const c of cards) {
-        const raw = (c.related_content || '').trim();
-        if (!raw) continue;
-        // Split by newline or semicolon if multiple entries exist
-        for (const chunk of raw.split(/\n|;/).map((s) => s.trim()).filter(Boolean)) {
+        for (const chunk of splitRelatedContent(c.related_content)) {
             if (seen.has(chunk)) continue;
             seen.add(chunk);
             // Format markdown links [Label](url) safely
@@ -107,12 +126,116 @@ export interface VerifiedPortalSource {
     doi: string | null;
     evidenceLevel: string;
     limitations: string | null;
+    assistantClinicalNote: string | null;
     relatedTools: string[];
 }
 
+export interface VerifiedToolLink {
+    slug: string;
+    label: string;
+    href: string;
+}
+
 /**
- * Builds DB-backed structured sources for the Portal Assistant UI (A03).
+ * R06 + R12: Verifies that a cited KnowledgeCard is substantively grounded in the visible answer
+ * (replacing brittle character-for-character verbatim line matching that caused R01 duplication
+ * and dropped PROT-AGE / water sources). Never auto-attaches cards not present in usedCardIds.
+ */
+export function doesAnswerGroundCard(
+    answerText: string,
+    card: { id: string; claim: string; source_title?: string | null; source_year?: number | null }
+): boolean {
+    if (!answerText || !card?.claim) return false;
+    const normAnswer = answerText
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/[*_`~#>[\]()]/g, ' ')
+        .replace(/\s+/g, ' ');
+    const normClaim = card.claim
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/[^\p{L}\p{N}.,–—-]/gu, ' ')
+        .replace(/\s+/g, ' ');
+
+    // 1. Check distinctive study/organization anchors from source_title or claim (e.g. PROT-AGE, EFSA, Valtin, Moore, EWGSOP2, PURE, DO-HEALTH)
+    const namedAnchors: string[] = [];
+    const sourceTitle = (card.source_title || '').toLowerCase().replace(/ё/g, 'е');
+    for (const token of ['prot-age', 'efsa', 'ewgsop2', 'sarc-f', 'do-health', 'pure', 'who', 'воз', 'valtin', 'валтин', 'moore', 'мур', 'bauer', 'бауэр', 'armstrong', 'армстронг', 'kenney', 'кенни', 'morton', 'мортон', 'belsky', 'shen', 'hilditch', 'balban', 'kim', 'geleijnse', 'shah', 'monnier', 'verzijl']) {
+        if (sourceTitle.includes(token) || normClaim.includes(token)) {
+            namedAnchors.push(token);
+        }
+    }
+    if (namedAnchors.some((a) => normAnswer.includes(a))) {
+        return true;
+    }
+
+    // 2. Check quantitative figures from claim (e.g. 0,8 / 1,0 / 1,2 / 0,24 / 0,40 / 150 / 8)
+    const claimNums = Array.from(new Set((normClaim.match(/\d+(?:[.,]\d+)?/g) || []).filter((n) => n.length >= 2 || n === '8')));
+    const matchedNums = claimNums.filter((n) => normAnswer.includes(n) || normAnswer.includes(n.replace(',', '.')));
+    if (matchedNums.length >= 2) {
+        return true;
+    }
+
+    // 3. Fallback: substantive Russian/English content stems (>= 5 chars) from claim
+    const stopWords = new Set(['чтобы', 'также', 'более', 'менее', 'около', 'после', 'перед', 'между', 'через', 'может', 'нужно', 'должен', 'людей', 'человек', 'организм', 'организма', 'данные', 'исследование', 'исследований', 'рекомендации', 'рекомендует']);
+    const claimTokens = Array.from(
+        new Set(
+            normClaim
+                .split(/\s+/)
+                .map((w) => w.replace(/^[.,–—-]+|[.,–—-]+$/g, ''))
+                .filter((w) => w.length >= 5 && !stopWords.has(w))
+                .map((w) => w.slice(0, 6))
+        )
+    );
+    const hits = claimTokens.filter((stem) => normAnswer.includes(stem));
+    return hits.length >= 3 || (matchedNums.length >= 1 && hits.length >= 2);
+}
+
+/**
+ * R04: Builds server-verified localized VIReYou calculator links when referenced in the answer or cards.
+ */
+export function buildVerifiedToolLinks(
+    answerText: string,
+    usedCardIds: string[],
+    lang: 'ru' | 'en' = 'ru'
+): VerifiedToolLink[] {
+    const lower = (answerText || '').toLowerCase().replace(/ё/g, 'е');
+    const links: VerifiedToolLink[] = [];
+    const add = (slug: string, label: string, href: string) => {
+        if (isSafeHref(href) && !links.some((l) => l.slug === slug)) {
+            links.push({ slug, label, href });
+        }
+    };
+
+    if (
+        lower.includes('белковый щит') ||
+        lower.includes('белкового щита') ||
+        lower.includes('protein shield') ||
+        usedCardIds.includes('sci_nutrition_protein_002')
+    ) {
+        add(
+            'protein',
+            lang === 'en' ? 'Open Protein Shield Calculator' : 'Открыть калькулятор «Белковый щит»',
+            `/${lang}/diagnostics/protein`
+        );
+    }
+    if (
+        lower.includes('калькулятор воды') ||
+        lower.includes('water calculator')
+    ) {
+        add(
+            'water',
+            lang === 'en' ? 'Open Water Calculator' : 'Открыть калькулятор воды',
+            `/${lang}/diagnostics/water`
+        );
+    }
+    return links;
+}
+
+/**
+ * Builds DB-backed structured sources for the Portal Assistant UI (A03 + R03).
  * Strictly reuses isSafeHref / extractDoi / formatEvidenceLevel — never trusts model-generated URLs.
+ * Separates original publication limitations from VIReYou's stricter assistant-level CKD safety rule (R03).
  */
 export function buildVerifiedPortalSources(
     cards: ScientificSourceCard[],
@@ -128,13 +251,20 @@ export function buildVerifiedPortalSources(
         const safeUrl = rawUrl && isSafeHref(rawUrl) ? rawUrl : null;
         if (!title && !safeUrl) continue;
 
-        const tools: string[] = [];
-        const rawRel = (c.related_content || '').trim();
-        if (rawRel) {
-            for (const chunk of rawRel.split(/\n|;/).map((s) => s.trim()).filter(Boolean)) {
-                tools.push(chunk);
-            }
-        }
+        const tools = splitRelatedContent(c.related_content);
+        const limitations = (c.contraindications || '').trim() || null;
+
+        // R03: Separate assistant-level clinical note when a card mentions kidney/eGFR limitations
+        // without altering the original publication card text in DB.
+        const mentionsRenal = Boolean(
+            c.id === 'sci_nutrition_protein_002' ||
+            (limitations && /поч[е]?к|рскф|скф|kidney|renal|egfr/i.test(limitations))
+        );
+        const assistantClinicalNote = mentionsRenal
+            ? (lang === 'en'
+                ? 'VIReYou assistant safety rule: for any stage of CKD (G1–G5), dialysis, unknown stage, or CKD with sarcopenia, individual protein targets must be determined by a nephrologist/physician.'
+                : 'Ограничение ассистента VIReYou: при любой стадии ХБП (G1–G5), диализе, неизвестной стадии или сочетании ХБП с саркопенией индивидуальная норма белка определяется только врачом/нефрологом.')
+            : null;
 
         out.push({
             id: c.id,
@@ -143,7 +273,8 @@ export function buildVerifiedPortalSources(
             url: safeUrl,
             doi: extractDoi(safeUrl),
             evidenceLevel: formatEvidenceLevel(c.evidence_level, lang),
-            limitations: (c.contraindications || '').trim() || null,
+            limitations,
+            assistantClinicalNote,
             relatedTools: tools,
         });
     }

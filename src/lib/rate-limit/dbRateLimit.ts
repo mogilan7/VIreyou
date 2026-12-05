@@ -73,12 +73,12 @@ export async function checkDbRateLimit(
     limit: number,
     windowSeconds: number,
     failMode: 'fail-closed' | 'fail-open' = 'fail-open'
-): Promise<{ allowed: boolean; remaining: number }> {
+): Promise<{ allowed: boolean; remaining: number; resetAt?: Date }> {
     // Schedule non-blocking cleanup check
     maybeCleanupExpiredRecords().catch(() => {});
 
     try {
-        const result = await prisma.$queryRaw<Array<{ count: number }>>`
+        const result = await prisma.$queryRaw<Array<{ count: number; expires_at: Date }>>`
             INSERT INTO public."RateLimit" (key, count, window_start, expires_at)
             VALUES (
                 ${key}, 
@@ -100,14 +100,16 @@ export async function checkDbRateLimit(
                 WHEN public."RateLimit".expires_at < timezone('utc'::text, now()) THEN timezone('utc'::text, now()) + (${windowSeconds} * interval '1 second') 
                 ELSE public."RateLimit".expires_at 
               END
-            RETURNING count;
+            RETURNING count, expires_at;
         `;
 
         if (result && result.length > 0) {
             const currentCount = Number(result[0].count);
+            const resetAt = result[0].expires_at ? new Date(result[0].expires_at) : undefined;
             return {
                 allowed: currentCount <= limit,
-                remaining: Math.max(0, limit - currentCount)
+                remaining: Math.max(0, limit - currentCount),
+                resetAt,
             };
         }
     } catch (err: any) {

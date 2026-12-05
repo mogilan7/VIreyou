@@ -23,6 +23,7 @@ export interface DialogRecord {
     startedAt: number; // epoch ms
     expiresAt: number; // epoch ms
     turns: number; // number of assistant turns in this dialog
+    clinicalRenalFlag?: boolean; // non-PII ephemeral 15m flag surviving PM2 restart (NO medical text stored)
 }
 
 export interface SessionStore {
@@ -62,9 +63,21 @@ export class AssistantSessionService {
         const rec = await this.getActive(userId);
         if (!rec) return null;
         const t = this.now();
-        const next: DialogRecord = { startedAt: rec.startedAt, expiresAt: t + this.ttlMs, turns: rec.turns + 1 };
+        const next: DialogRecord = {
+            startedAt: rec.startedAt,
+            expiresAt: t + this.ttlMs,
+            turns: rec.turns + 1,
+            clinicalRenalFlag: Boolean(rec.clinicalRenalFlag),
+        };
         await this.store.put(userId, next);
         return next;
+    }
+
+    /** Mark non-PII ephemeral renal clinical flag on active dialog so safety persists across PM2 restarts (NO medical text stored). */
+    async markRenalClinicalFlag(userId: string): Promise<void> {
+        const rec = await this.getActive(userId);
+        if (!rec || rec.clinicalRenalFlag) return;
+        await this.store.put(userId, { ...rec, clinicalRenalFlag: true });
     }
 
     /** Leave the dialog. Idempotent. Returns the record that was active (or null). */

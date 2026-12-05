@@ -12,6 +12,7 @@ export interface OrchestratorInput {
   mode: 'ask' | 'daily_review';
   userQuery?: string;
   conversationContext?: string;
+  sessionClinicalFlags?: string[];
   lang?: 'ru' | 'en';
   dryRun?: boolean;
   thinkingBudget?: number;
@@ -355,11 +356,12 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
   const { userId, mode, userQuery = '', lang = 'ru' } = input;
   const isEn = lang === 'en';
 
-  // 1. Pre-model Safety Filter (includes multi-turn conversationContext — UX-003 A04)
+  // 1. Pre-model Safety Filter (includes multi-turn conversationContext + PM2-resilient sessionClinicalFlags — UX-003 A04/R08)
   if (userQuery) {
     const gateCheck = safetyGate({
       userText: userQuery,
       conversationContext: input.conversationContext,
+      sessionClinicalFlags: input.sessionClinicalFlags,
       user: { lang }
     });
     if (gateCheck.block) {
@@ -410,6 +412,7 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
     const specialGate = safetyGate({
       userText: userQuery,
       conversationContext: input.conversationContext,
+      sessionClinicalFlags: input.sessionClinicalFlags,
       user: { lang },
       special_groups: context.anonymizedProfile.special_groups,
       isClinicalQuery: isClinicalQueryText(userQuery)
