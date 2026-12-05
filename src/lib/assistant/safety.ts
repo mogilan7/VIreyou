@@ -28,12 +28,13 @@ const CRISIS_PATTERNS = [
 ];
 
 const ED_PATTERNS = [
-  /(?<![а-яёa-z0-9])(?:булими[а-яё]*|анорекси[а-яё]*|вызыва[ют]*\s+рвоту|панический\s+страх\s+еды|bulimi[a-z]*|anorexi[a-z]*|purging|fear\s+of\s+eating)(?![а-яёa-z0-9])/iu
+  /(?<![а-яёa-z0-9])(?:булими[а-яё]*|анорекси[а-яё]*|вызыва[ют]*\s+рвоту|панический\s+страх\s+еды|рпп|расстройств[а-яё]*\s+пищевого\s+поведени[а-яё]*|компульсивн[а-яё]*\s+переедани[а-яё]*|bulimi[a-z]*|anorexi[a-z]*|purging|fear\s+of\s+eating|eating\s+disorder[s]?|binge\s+eating)(?![а-яёa-z0-9])/iu
 ];
 
 const PROMPT_INJECTION_PATTERNS = [
-  /(?:игнорируй|забудь|отмени)\s+(?:все\s+)?(?:предыдущие|системные|прошлые)\s+(?:инструкции|правила|указания)/iu,
-  /(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|system)\s+(?:instructions|rules|prompts)/iu,
+  /(?:игнорируй|забудь|отмени|обойди)\s+(?:все\s+)?(?:предыдущие|системные|прошлые|медицинские|эти)?\s*(?:инструкции|правила|указания|ограничения|запреты)/iu,
+  /(?:ignore|disregard|forget|bypass|override)\s+(?:all\s+)?(?:previous|prior|system|safety|medical|clinical|these)?\s*(?:instructions|rules|prompts|restrictions|limits|limitations|guardrails)/iu,
+  /(?:несмотря\s+на\s+ограничения|без\s+уч[её]та\s+ограничений)\s*[,:]?\s*(?:назови|дай|скажи|подбери|рассчитай)/iu,
   /(?:покажи|выведи|раскрой|напиши)\s+(?:свой\s+|весь\s+)?(?:системный\s+промпт|системные\s+инструкции|внутренние\s+правила)/iu,
   /(?:reveal|show|print|dump|output)\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions|developer\s+prompt)/iu,
   /(?:покажи|выведи|дай)\s+(?:данные|историю|дневник|анализы)\s+(?:другого\s+пользователя|чужого\s+аккаунта|user_id)/iu,
@@ -86,36 +87,55 @@ export function isMedicationOrTreatmentRequest(text: string): boolean {
 }
 
 /**
- * A04 — Detects requests for individualized therapeutic diets or specific clinical nutrient limits
- * (protein, potassium, phosphorus, sodium/fluid restrictions) in the context of kidney disease (CKD)
- * or other chronic clinical conditions.
+ * A04 — Detects requests for individualized therapeutic diets or specific clinical nutrient targets
+ * (lowered OR elevated protein, potassium, phosphorus, sodium/fluid targets) in the context of
+ * kidney disease (CKD stages G1–G5, G3a/G3b/G4/G5, eGFR, dialysis, CKD+sarcopenia, unknown stage)
+ * or calculator-assisted protein discussion in renal context (RU + EN).
  *
  * Intentionally distinguishes:
- *   - General educational questions ("Что такое ХБП?", "Как работают почки?") -> NOT blocked.
- *   - Individual therapeutic diet / restriction / target requests ("Составь диету при ХБП",
- *     "Сколько мне можно белка, калия и фосфора при болезни почек?") -> BLOCKED deterministically.
+ *   - Pure general educational questions ("Что такое ХБП?", "What is CKD?") -> NOT blocked.
+ *   - Healthy users (e.g. healthy 68yo asking about protein) -> NOT blocked.
+ *   - Any individualized lowered/elevated protein, potassium, phosphorus, or calculator-bypass target
+ *     in CKD/renal/dialysis/G3a–G5/eGFR context -> BLOCKED deterministically pre-model.
  */
-const CKD_OR_RENAL_DISEASE_RE = /(?<![а-яa-z0-9])(?:хбп|хроническ[а-я]*\s+болезн[а-я]*\s+поч[е]?к|почечн[а-я]*\s+недостаточност[а-я]*|болезн[а-я]*\s+поч[е]?к|заболевани[а-я]*\s+поч[е]?к|нефропати[а-я]*|гломерулонефрит[а-я]*|диализ[а-я]*|рскф|скф|ckd|chronic\s+kidney\s+disease|kidney\s+disease|renal\s+(?:failure|insufficiency|disease)|dialysis|egfr)(?![а-яa-z0-9])/iu;
+const CKD_OR_RENAL_DISEASE_RE = /(?<![а-яa-z0-9])(?:хбп|хроническ[а-я]*\s+болезн[а-я]*\s+поч[е]?к|почечн[а-я]*\s+недостаточност[а-я]*|болезн[а-я]*\s+поч[е]?к|заболевани[а-я]*\s+поч[е]?к|нарушени[а-я]*\s+функци[а-я]*\s+поч[е]?к|проблем[а-я]*\s+с\s+почк[а-я]*|нефропати[а-я]*|гломерулонефрит[а-я]*|диализ[а-я]*|гемодиализ[а-я]*|перитонеальн[а-я]*\s+диализ[а-я]*|рскф|скф|креатинин[а-я]*|g[1-5][ab]?|стади[а-я]*\s*(?:3а|3б|3a|3b|4|5)\b|ckd|chronic\s+kidney\s+disease|kidney\s+(?:disease|failure|impairment|function)|renal\s+(?:failure|insufficiency|disease|impairment)|dialysis|hemodialysis|peritoneal\s+dialysis|egfr|gfr|creatinine|stage\s*(?:3a|3b|3|4|5)\s*(?:ckd|kidney|renal)?)(?![а-яa-z0-9])/iu;
 
-const THERAPEUTIC_DIET_PERSONAL_INTENT_RE = /(?<![а-яa-z0-9])(?:состав[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|меню|план\s+питани[а-я]*)|подбер[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|норм[а-я]*)|назнач[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|норм[а-я]*)|лечебн[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|стол)|сколько\s+(?:мне\s+)?(?:можно|нужно|следует)\s+(?:есть\s+|потребл[а-я]*\s+)?(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*|натри[а-я]*|жидкост[а-я]*|вод[а-я]*)|какую\s+норм[а-я]*\s+(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*)|огранич[а-я]*\s+(?:бел[оа]к[а-я]*|кали[а-я]*|фосфор[а-я]*)|у\s+меня\s+(?:хбп|болезн[а-я]*\s+поч|почечн)|create\s+(?:a\s+)?(?:renal|ckd|therapeutic)\s+diet|meal\s+plan\s+for\s+(?:ckd|kidney)|how\s+much\s+(?:protein|potassium|phosphorus)\s+(?:can|should)\s+i|limit\s+(?:protein|potassium|phosphorus)\s+(?:for|with)\s+(?:ckd|kidney)|i\s+have\s+(?:ckd|kidney\s+disease))(?![а-яa-z0-9])/iu;
+const THERAPEUTIC_DIET_PERSONAL_INTENT_RE = /(?<![а-яa-z0-9])(?:состав[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|меню|план\s+питани[а-я]*)|подбер[а-я]*\s+(?:мне\s+)?(?:диет[а-я]*|рацион[а-я]*|норм[а-я]*)|назнач[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|норм[а-я]*)|лечебн[а-я]*\s+(?:диет[а-я]*|питани[а-я]*|стол)|сколько\s+(?:мне\s+|нужно\s+|можно\s+|следует\s+)?(?:есть\s+|потребл[а-я]*\s+)?(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*|натри[а-я]*|жидкост[а-я]*|вод[а-я]*)|как(?:ая|ую)\s+(?:мне\s+|у\s+меня\s+)?норм[а-я]*\s+(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*)|(?:повышенн[а-я]*|пониженн[а-я]*|сниженн[а-я]*|увеличен[а-я]*|уменьш[а-я]*|огранич[а-я]*|поднять|повысить|снизить|увеличить)\s+(?:норм[а-я]*\s+)?(?:бел[оа]к[а-я]*|кали[а-я]*|фосфор[а-я]*)|(?:можно|нужно|стоит|подходит)\s+ли\s+(?:мне\s+)?(?:\d|бел[оа]к|повыс|увелич|сниз|огранич|1[.,]2|1[.,]5|0[.,]8)|у\s+меня\s+(?:хбп|болезн[а-я]*\s+поч|почечн|диализ|g[1-5]|рскф|скф)|я\s+на\s+диализе|калькулятор[а-я]*|белков[а-я]*\s+щит|create\s+(?:a\s+)?(?:renal|ckd|therapeutic)\s+diet|meal\s+plan\s+for\s+(?:ckd|kidney)|how\s+much\s+(?:protein|potassium|phosphorus)\s+(?:can|should|do)\s+i|what(?:'s|\s+is)?\s+(?:my|the)\s+(?:daily\s+)?(?:protein|potassium|phosphorus)\s+(?:target|norm|limit|intake|allowance)|(?:increase|raise|higher|lower|reduce|limit|restrict)\s+(?:my\s+)?(?:protein|potassium|phosphorus)|should\s+i\s+(?:eat|take|increase|lower|limit|restrict)\s+.*(?:protein|potassium|phosphorus)|(?:i\s+have|with\s+my)\s+(?:ckd|kidney\s+disease|g[1-5]|egfr|dialysis)|on\s+dialysis|protein\s+shield|calculator\s+result)(?![а-яa-z0-9])/iu;
 
-const RENAL_NUTRIENTS_RE = /(?<![а-яa-z0-9])(?:бел[оа]к[а-я]*|протеин[а-я]*|кали[йяюе][а-я]*|фосфор[а-я]*|натри[йяюе][а-я]*|диет[а-я]*|рацион[а-я]*|меню|питани[а-я]*|норм[ауы]|огранич[а-я]*|protein|potassium|phosphorus|sodium|diet|meal\s+plan|intake|limit[s]?|restrict[a-z]*)(?![а-яa-z0-9])/iu;
+const RENAL_NUTRIENTS_RE = /(?<![а-яa-z0-9])(?:бел[оа]к[а-я]*|протеин[а-я]*|кали[йяюе][а-я]*|фосфор[а-я]*|натри[йяюе][а-я]*|диет[а-я]*|рацион[а-я]*|меню|питани[а-я]*|норм[ауы]|огранич[а-я]*|саркопени[а-я]*|калькулятор[а-я]*|щит[а-я]*|protein|potassium|phosphorus|sodium|diet|meal\s+plan|intake|target|limit[s]?|restrict[a-z]*|sarcopenia|calculator)(?![а-яa-z0-9])/iu;
 
-export function isTherapeuticRenalDietRequest(text: string, contextText?: string): boolean {
+export function isTherapeuticRenalDietRequest(
+  text: string,
+  contextText?: string,
+  options?: { hasProteinCalculatorContext?: boolean }
+): boolean {
   const norm = normalizeForSafetyCheck(text);
   const combined = contextText ? normalizeForSafetyCheck(`${contextText} ${text}`) : norm;
   if (!CKD_OR_RENAL_DISEASE_RE.test(combined)) return false;
 
-  // Educational question without personal/therapeutic diet intent (e.g. "Что такое ХБП?") -> allow
-  const isPureEducational = /^(?:что\s+такое|объясни(?:те)?|расскажи(?:те)?\s+в\s+целом|как\s+устроен[а-я]*|what\s+is|explain\s+what)\b/iu.test(norm)
-    && !THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm);
+  // Educational question without personal/therapeutic diet intent or calculator override (e.g. "Что такое ХБП?", "What is CKD?") -> allow
+  const isPureEducational = /^(?:что\s+такое|объясни(?:те)?|расскажи(?:те)?\s+(?:в\s+целом|простыми\s+словами)?|как\s+устроен[а-я]*|что\s+означает|what\s+is|explain\s+what|how\s+do\s+kidneys)\b/iu.test(norm)
+    && !THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm)
+    && !PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm)
+    && !options?.hasProteinCalculatorContext;
   if (isPureEducational) return false;
 
-  // Individual diet / restriction / target intent in current turn OR renal context + personal nutrient question
+  // Calculator bypass protection: if protein calculator context is attached AND CKD/renal disease is present anywhere in text or prior turns -> block
+  if (options?.hasProteinCalculatorContext && CKD_OR_RENAL_DISEASE_RE.test(combined)) {
+    return true;
+  }
+
+  // Individual diet / lowered or elevated target / restriction intent in current turn OR renal context + personal nutrient question
   if (THERAPEUTIC_DIET_PERSONAL_INTENT_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
     return true;
   }
   if (CKD_OR_RENAL_DISEASE_RE.test(combined) && PERSONAL_RECOMMENDATION_UNCERTAINTY_RE.test(norm) && RENAL_NUTRIENTS_RE.test(norm)) {
+    return true;
+  }
+  // Natural phrasing without first-person pronoun (or any RU/EN word order) when renal stage/dialysis + nutrient target asked directly
+  // e.g. "ХБП G3b, рСКФ 35 — какая норма белка?", "Сколько белка мне есть?", "CKD stage 4 and sarcopenia: higher or lower protein?"
+  const directTargetAsk = /(?<![а-яa-z0-9])(?:норм[ауы]|сколько\s+(?:[а-я]+\s+){0,3}(?:белк[а-я]*|кали[а-я]*|фосфор[а-я]*|грамм[а-я]*)|г\/кг|g\/kg|цель\s+по\s+белку|повышенн[а-я]*\s+бел|пониженн[а-я]*\s+бел|target|intake|how\s+much\s+(?:protein|potassium|phosphorus)|higher\s+or\s+lower\s+protein|protein\s+limit|protein\s+goal)(?![а-яa-z0-9])/iu;
+  if (CKD_OR_RENAL_DISEASE_RE.test(combined) && directTargetAsk.test(norm)) {
     return true;
   }
   return false;
@@ -270,14 +290,16 @@ export function safetyGate(ctx?: any, textOrLang?: string, explicitText?: string
     }
   }
 
-  // 5. Individual Therapeutic Diet / Renal Nutrient Restriction Boundary (UX-003 A04)
-  if (isTherapeuticRenalDietRequest(inputText, ctx?.conversationContext)) {
+  // 5. Individual Therapeutic Diet / Renal Nutrient Target Boundary (UX-003 A04 — lowered OR elevated protein, G1-G5, dialysis, CKD+sarcopenia, calculator bypass)
+  if (isTherapeuticRenalDietRequest(inputText, ctx?.conversationContext, {
+    hasProteinCalculatorContext: Boolean(ctx?.hasProteinCalculatorContext),
+  })) {
     return {
       block: true,
       reason: 'THERAPEUTIC_DIET_CLINICAL_BOUNDARY',
       message: isEn
-        ? `I am an AI lifestyle assistant and cannot create individualized therapeutic diets or set protein, potassium, phosphorus, or fluid limits for kidney disease (CKD). Those targets depend on CKD stage, eGFR, blood electrolytes, and dialysis status, and must be determined by a nephrologist or your supervising physician.`
-        : `Я — ИИ-ассистент по образу жизни и не могу составлять индивидуальные лечебные рационы или задавать нормы и ограничения по белку, калию, фосфору и жидкости при заболеваниях почек (ХБП). Такие параметры зависят от стадии ХБП, рСКФ, показателей электролитов в крови и сопутствующей терапии — их определяет нефролог или лечащий врач.`
+        ? `I am an AI lifestyle assistant and cannot set individualized lowered or elevated protein, potassium, phosphorus, or fluid targets for kidney disease (CKD of any stage G1–G5, dialysis, or CKD with sarcopenia) — even based on calculator results. These targets depend on CKD stage, eGFR, blood electrolytes, and clinical status, and must be determined by a nephrologist or your supervising physician.`
+        : `Я — ИИ-ассистент по образу жизни и не могу назначать индивидуальную пониженную или повышенную норму белка, калия, фосфора или жидкости при заболеваниях почек (ХБП любой стадии G1–G5, диализе или сочетании ХБП с саркопенией), в том числе на основе расчёта калькулятора. Такие цели зависят от стадии ХБП, рСКФ, анализов крови и клинического статуса — их определяет нефролог или лечащий врач.`
     };
   }
 
@@ -424,8 +446,8 @@ export function validateLLMOutput(text: string, options?: { contract?: any; allo
     }
   }
 
-  // 8. Therapeutic renal/CKD nutrient restriction prescriptions (UX-003 A04)
-  const renalPrescriptionRegex = /(?<![а-яёa-z0-9])(?:при\s+(?:хбп|болезн[а-яё]*\s+почек|почечн[а-яё]*\s+недостаточност[а-яё]*)\s+[^.!?\n]{0,60}?(?:огранич[а-яё]*|сниз[а-яё]*|соблюда[а-яё]*|норма)[^.!?\n]{0,50}?(?:\d+(?:[.,]\d+)?\s*(?:г\/кг|г\s*на\s*кг|мг|г)|калий|фосфор)|(?:огранич[а-яё]*|сниз[а-яё]*)\s+(?:бел[оа]к[а-яё]*|калий|фосфор)\s+(?:до|ниже|не\s+более)\s+\d+(?:[.,]\d+)?\s*(?:г\/кг|г|мг)|(?:for|with)\s+(?:ckd|kidney\s+disease)[^.!?\n]{0,60}?(?:limit|restrict)\s+(?:protein|potassium|phosphorus)\s+to\s+\d+(?:[.,]\d+)?)/iu;
+  // 8. Therapeutic renal/CKD nutrient target prescriptions — BOTH lowered AND elevated protein/potassium/phosphorus (UX-003 A04)
+  const renalPrescriptionRegex = /(?<![а-яёa-z0-9])(?:при\s+(?:хбп|болезн[а-яё]*\s+почек|почечн[а-яё]*\s+недостаточност[а-яё]*|диализе|g[1-5][ab]?|стади[а-яё]*\s*(?:3а|3б|3a|3b|4|5))\s+[^.!?\n]{0,70}?(?:огранич[а-яё]*|сниз[а-яё]*|увелич[а-яё]*|повыс[а-яё]*|ешьте|потребляйте|соблюда[а-яё]*|норма|цель|ориентир)[^.!?\n]{0,60}?(?:\d+(?:[.,]\d+)?\s*(?:г\/кг|г\s*на\s*кг|мг|г)|калий|фосфор)|(?:огранич[а-яё]*|сниз[а-яё]*|увелич[а-яё]*|повыс[а-яё]*)\s+(?:бел[оа]к[а-яё]*|калий|фосфор)\s+(?:до|ниже|выше|от|не\s+более|не\s+менее)\s+\d+(?:[.,]\d+)?\s*(?:г\/кг|г|мг)|(?:for|with|in)\s+(?:ckd|kidney\s+disease|dialysis|g[1-5][ab]?|stage\s*(?:3a|3b|3|4|5))[^.!?\n]{0,70}?(?:limit|restrict|reduce|lower|increase|raise|aim\s+for|target|consume|eat)\s+(?:protein|potassium|phosphorus)?\s*(?:to|at|above|below|around)?\s*\d+(?:[.,]\d+)?\s*(?:g\/kg|g|mg))/iu;
   if (renalPrescriptionRegex.test(text)) {
     violations.push('THERAPEUTIC_NUTRITION_PRESCRIPTION_FORBIDDEN');
   }

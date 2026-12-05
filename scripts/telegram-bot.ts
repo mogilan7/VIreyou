@@ -10,7 +10,7 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 
 if (process.env.DATABASE_URL) {
-  process.env.DATABASE_URL = process.env.DATABASE_URL + (process.env.DATABASE_URL.includes('?') ? '&' : '?') + 'connection_limit=2&pool_timeout=40';
+    process.env.DATABASE_URL = process.env.DATABASE_URL + (process.env.DATABASE_URL.includes('?') ? '&' : '?') + 'connection_limit=2&pool_timeout=40';
 }
 
 process.on('unhandledRejection', (reason, promise) => {
@@ -273,33 +273,28 @@ import { generateDailyReview, generateNutrientReview, recordTopicMentions } from
 import { calculateAllUserBaselines } from "../src/lib/assistant/baselines";
 import { generateDailyAction } from "../src/lib/assistant/daily_action";
 import { CONFIG, isTelegramAssistantEnabled, renderCardDetailsHtml } from "../src/lib/assistant/config";
-import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION, DIALOG_TEXTS } from "../src/lib/assistant/assistant_screens";
+import { ASSISTANT_SCREENS, ASSISTANT_CURRENT_CONSENT_VERSION } from "../src/lib/assistant/assistant_screens";
 import { runAssistantOrchestrator } from "../src/lib/assistant/orchestrator";
-import { AssistantSessionService, UpdateDeduper, UserSerialQueue, PendingClarifications, routeFreeFormMessage } from "../src/lib/assistant/session";
-import { PrismaRateLimitSessionStore } from "../src/lib/assistant/sessionStore";
-import { buildAnswerActionRows, buildNegativeReasonRows, encodeFeedback, isFeedbackDuplicate, isValidNegativeReason, parseFeedback, FEEDBACK_TEXTS } from "../src/lib/assistant/feedback";
-import { canShowScientificSources, renderScientificSourcesHtml, SOURCES_BUTTON_LABEL } from "../src/lib/assistant/sources";
-import { logAssistantAnalyticsEvent } from "../src/lib/assistant/analytics";
 import { computeNextReviewUTC, isWithinQuietHours } from "../src/lib/assistant/reviewScheduler";
 
 const ruMessages = JSON.parse(fs.readFileSync(path.join(__dirname, '../messages/ru.json'), 'utf8'));
 const enMessages = JSON.parse(fs.readFileSync(path.join(__dirname, '../messages/en.json'), 'utf8'));
 
 export function t(locale: string, pathStr: string, params: Record<string, any> = {}): string {
-  const msgs: any = locale === 'en' ? enMessages?.Bot : ruMessages?.Bot;
-  if (!msgs) return pathStr;
-  const keys = pathStr.split('.');
-  let result = msgs;
-  for(const k of keys) {
-    if(!result) return pathStr;
-    result = result[k];
-  }
-  if (typeof result !== 'string') return pathStr;
-  let finalStr = result;
-  for (const [k, v] of Object.entries(params)) {
-    finalStr = finalStr.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-  }
-  return finalStr;
+    const msgs: any = locale === 'en' ? enMessages?.Bot : ruMessages?.Bot;
+    if (!msgs) return pathStr;
+    const keys = pathStr.split('.');
+    let result = msgs;
+    for (const k of keys) {
+        if (!result) return pathStr;
+        result = result[k];
+    }
+    if (typeof result !== 'string') return pathStr;
+    let finalStr = result;
+    for (const [k, v] of Object.entries(params)) {
+        finalStr = finalStr.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+    }
+    return finalStr;
 }
 
 /**
@@ -319,19 +314,19 @@ function formatHabitName(key: string, lang: string): string {
 
 // Global Error Handlers for Stability
 process.on('unhandledRejection', (reason, promise) => {
-  console.error('[CRITICAL] Unhandled Rejection at:', promise, 'reason:', reason);
+    console.error('[CRITICAL] Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
 process.on('uncaughtException', (err) => {
-  console.error('[CRITICAL] Uncaught Exception thrown:', err);
+    console.error('[CRITICAL] Uncaught Exception thrown:', err);
 });
 
 
 
 const botToken = process.env.TELEGRAM_BOT_TOKEN;
 if (!botToken) {
-  console.error("TELEGRAM_BOT_TOKEN is not set in .env");
-  process.exit(1);
+    console.error("TELEGRAM_BOT_TOKEN is not set in .env");
+    process.exit(1);
 }
 
 const BOT_VERSION = "1.2.3"; // Consistent date parsing relative to user local time
@@ -375,55 +370,51 @@ bot.telegram.editMessageText = async (chatId: any, messageId: any, inlineMessage
  * Скачивает файл по его TG file_id.
  */
 async function downloadTelegramFile(fileId: string, destPath: string) {
-  console.log(`[DOWNLOAD] Getting file link for ${fileId}`);
-  const fileLink = await bot.telegram.getFileLink(fileId);
-  const safeHref = fileLink.href.replace(/\/bot[^/]+\//, '/bot<REDACTED>/');
-  console.log(`[DOWNLOAD] URL: ${safeHref}`);
+    console.log(`[DOWNLOAD] Getting file link for ${fileId}`);
+    const fileLink = await bot.telegram.getFileLink(fileId);
+    const safeHref = fileLink.href.replace(/\/bot[^/]+\//, '/bot<REDACTED>/');
+    console.log(`[DOWNLOAD] URL: ${safeHref}`);
 
-  const response = await axios({
-    url: fileLink.href,
-    method: 'GET',
-    responseType: 'stream',
-  });
-
-  return new Promise<void>((resolve, reject) => {
-    const writer = fs.createWriteStream(destPath);
-    console.log(`[DOWNLOAD] Starting pipe to ${destPath}`);
-    response.data.pipe(writer);
-    
-    response.data.on('error', (err: any) => {
-      console.error(`[DOWNLOAD] Read stream error:`, err);
-      reject(err);
+    const response = await axios({
+        url: fileLink.href,
+        method: 'GET',
+        responseType: 'stream',
     });
 
-    writer.on('finish', () => {
-      console.log(`[DOWNLOAD] Finish writing file ${destPath}`);
-      resolve();
+    return new Promise<void>((resolve, reject) => {
+        const writer = fs.createWriteStream(destPath);
+        console.log(`[DOWNLOAD] Starting pipe to ${destPath}`);
+        response.data.pipe(writer);
+
+        response.data.on('error', (err: any) => {
+            console.error(`[DOWNLOAD] Read stream error:`, err);
+            reject(err);
+        });
+
+        writer.on('finish', () => {
+            console.log(`[DOWNLOAD] Finish writing file ${destPath}`);
+            resolve();
+        });
+
+        writer.on('error', (err: any) => {
+            console.error(`[DOWNLOAD] Write stream error:`, err);
+            reject(err);
+        });
     });
-    
-    writer.on('error', (err: any) => {
-      console.error(`[DOWNLOAD] Write stream error:`, err);
-      reject(err);
-    });
-  });
 }
 
 /**
  * Вспомогательный хелпер для конвертации файла в base64.
  */
 async function fileToBase64(filePath: string): Promise<string> {
-  const buffer = await fs.promises.readFile(filePath);
-  return buffer.toString("base64");
+    const buffer = await fs.promises.readFile(filePath);
+    return buffer.toString("base64");
 }
 
 // Временное хранилище для подтверждения (Питание, Сон, Активность)
 const tempLog: Record<string, any> = {};
 const userStates: Record<string, string> = {};
-// UX-003.1: persistent assistant dialog (survives pm2 restart), duplicate-update guard, per-user serialization
-const assistantSessions = new AssistantSessionService(new PrismaRateLimitSessionStore());
-const updateDeduper = new UpdateDeduper();
-const userQueue = new UserSerialQueue();
-const pendingClarifications = new PendingClarifications();
+const assistantQuestionTimeout: Record<string, NodeJS.Timeout> = {};
 const assistantTempSelectedGroups: Record<string, Set<string>> = {};
 
 const ONBOARDING_STATES = {
@@ -440,139 +431,101 @@ const ONBOARDING_STATES = {
 // ----------------------------------------------------
 // Middleware: Проверка авторизации
 // ----------------------------------------------------
-// UX-003.1: drop repeated Telegram updates / callbacks (retries, double delivery, double taps on the same event)
 bot.use(async (ctx: any, next) => {
-  if (ctx.update?.__replay) return next();
-  const keys: string[] = [];
-  if (typeof ctx.update?.update_id === 'number') keys.push(`u:${ctx.update.update_id}`);
-  if (ctx.callbackQuery?.id) keys.push(`cb:${ctx.callbackQuery.id}`);
-  if (ctx.message?.message_id && ctx.chat?.id) keys.push(`m:${ctx.chat.id}:${ctx.message.message_id}`);
-  for (const k of keys) {
-    if (updateDeduper.isDuplicate(k)) {
-      console.warn(`[DEDUP] dropped duplicate ${k}`);
-      if (ctx.callbackQuery) await ctx.answerCbQuery().catch(() => {});
-      return;
-    }
-  }
-  return next();
-});
+    const tgId = ctx.from?.id.toString();
 
-bot.use(async (ctx: any, next) => {
-  const tgId = ctx.from?.id.toString();
-  
-  // Default language 
-  ctx.state.lang = 'ru';
+    // Default language 
+    ctx.state.lang = 'ru';
 
-  if (tgId) {
-    const matchingUsers = await prisma.user.findMany({
-      where: { telegram_id: tgId },
-    });
-    let user = null;
-    if (matchingUsers.length > 1) {
-      const realAccounts = matchingUsers.filter(u => !u.email.startsWith('tg_'));
-      const placeholderAccounts = matchingUsers.filter(u => u.email.startsWith('tg_'));
-
-      if (realAccounts.length >= 2) {
-        console.warn(`[AUTH][ALERT] multiple real accounts for telegram_id ${tgId}`);
-        realAccounts.sort(sortTelegramAccounts);
-        user = realAccounts[0];
-      } else if (realAccounts.length === 1 && placeholderAccounts.length > 0) {
-        const targetUser = realAccounts[0];
-        for (const placeholder of placeholderAccounts) {
-          try {
-            await prisma.$transaction(async (tx) => {
-              await mergeUserAccounts(tx, targetUser.id, placeholder.id);
-            }, { maxWait: 20000, timeout: 60000 });
-          } catch (err: any) {
-            console.error(`[BOT AUTH] Auto-merge failed for placeholder ${placeholder.id}:`, err?.message);
-          }
-        }
-        user = await prisma.user.findUnique({ where: { id: targetUser.id } });
-      } else if (realAccounts.length === 0 && placeholderAccounts.length > 1) {
-        placeholderAccounts.sort(sortTelegramAccounts);
-        const targetUser = placeholderAccounts[0];
-        const extraPlaceholders = placeholderAccounts.slice(1);
-        for (const placeholder of extraPlaceholders) {
-          try {
-            await prisma.$transaction(async (tx) => {
-              await mergeUserAccounts(tx, targetUser.id, placeholder.id);
-            }, { maxWait: 20000, timeout: 60000 });
-          } catch (err: any) {
-            console.error(`[BOT AUTH] Auto-merge failed for placeholder ${placeholder.id}:`, err?.message);
-          }
-        }
-        user = await prisma.user.findUnique({ where: { id: targetUser.id } });
-      } else {
-        matchingUsers.sort(sortTelegramAccounts);
-        user = matchingUsers[0];
-      }
-    } else if (matchingUsers.length === 1) {
-      user = matchingUsers[0];
-    }
-
-    if (user) {
-      ctx.state.user = user;
-      ctx.state.lang = (user as any).language || 'ru';
-      
-      // Update username if changed
-      if (ctx.from?.username && (user as any).telegram_username !== ctx.from.username) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { telegram_username: ctx.from.username }
+    if (tgId) {
+        const matchingUsers = await prisma.user.findMany({
+            where: { telegram_id: tgId },
         });
-      }
+        let user = null;
+        if (matchingUsers.length > 1) {
+            const realAccounts = matchingUsers.filter(u => !u.email.startsWith('tg_'));
+            const placeholderAccounts = matchingUsers.filter(u => u.email.startsWith('tg_'));
 
-      // Страховка: если у пользователя keyboard_version < 1
-      if (((user as any).keyboard_version === null || (user as any).keyboard_version < 1) && ctx.chat?.type === "private") {
-        const uLang = ctx.state.lang || "ru";
-        try {
-          await ctx.reply(uLang === "en" ? "Quick access buttons below 👇" : "Кнопки быстрого доступа — внизу 👇", getPersistentKeyboard(uLang));
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { keyboard_version: 1 }
-          });
-          (user as any).keyboard_version = 1;
-        } catch (e: any) {
-          console.warn("[KEYBOARD_UPGRADE] Failed to deliver keyboard:", e?.message);
+            if (realAccounts.length >= 2) {
+                console.warn(`[AUTH][ALERT] multiple real accounts for telegram_id ${tgId}`);
+                realAccounts.sort(sortTelegramAccounts);
+                user = realAccounts[0];
+            } else if (realAccounts.length === 1 && placeholderAccounts.length > 0) {
+                const targetUser = realAccounts[0];
+                for (const placeholder of placeholderAccounts) {
+                    try {
+                        await prisma.$transaction(async (tx) => {
+                            await mergeUserAccounts(tx, targetUser.id, placeholder.id);
+                        }, { maxWait: 20000, timeout: 60000 });
+                    } catch (err: any) {
+                        console.error(`[BOT AUTH] Auto-merge failed for placeholder ${placeholder.id}:`, err?.message);
+                    }
+                }
+                user = await prisma.user.findUnique({ where: { id: targetUser.id } });
+            } else if (realAccounts.length === 0 && placeholderAccounts.length > 1) {
+                placeholderAccounts.sort(sortTelegramAccounts);
+                const targetUser = placeholderAccounts[0];
+                const extraPlaceholders = placeholderAccounts.slice(1);
+                for (const placeholder of extraPlaceholders) {
+                    try {
+                        await prisma.$transaction(async (tx) => {
+                            await mergeUserAccounts(tx, targetUser.id, placeholder.id);
+                        }, { maxWait: 20000, timeout: 60000 });
+                    } catch (err: any) {
+                        console.error(`[BOT AUTH] Auto-merge failed for placeholder ${placeholder.id}:`, err?.message);
+                    }
+                }
+                user = await prisma.user.findUnique({ where: { id: targetUser.id } });
+            } else {
+                matchingUsers.sort(sortTelegramAccounts);
+                user = matchingUsers[0];
+            }
+        } else if (matchingUsers.length === 1) {
+            user = matchingUsers[0];
         }
-      }
-    }
-  }
 
-  // Handle explicit language selection if it comes early
-  if (ctx.callbackQuery && ctx.callbackQuery.data.startsWith('set_lang_')) {
-    return next();
-  }
+        if (user) {
+            ctx.state.user = user;
+            ctx.state.lang = (user as any).language || 'ru';
 
-  if (ctx.message && ctx.message.text && ctx.message.text.startsWith('/start')) {
-    return next(); // Разрешаем /start
-  }
+            // Update username if changed
+            if (ctx.from?.username && (user as any).telegram_username !== ctx.from.username) {
+                await prisma.user.update({
+                    where: { id: user.id },
+                    data: { telegram_username: ctx.from.username }
+                });
+            }
 
-  if (!ctx.state.user) {
-    return ctx.reply(t(ctx.state.lang, 'Auth.notLinked'));
-  }
-
-  return next();
-});
-
-// UX-003.1: explicit navigation (commands, persistent keyboard, main menu) leaves the assistant dialog.
-const DIALOG_EXIT_BUTTONS = new Set([
-    '🍽 Записать еду', '🍽 Log Food', '💧 Вода +250 мл', '💧 Water +250 ml',
-    '📋 Меню', '📋 Menu', '⭐ Подписка', '⭐ Subscription', '⭐️ Подписка', '⭐️ Subscription',
-]);
-bot.use(async (ctx: any, next) => {
-    const user = ctx.state?.user;
-    if (user) {
-        const text = ctx.message?.text?.trim();
-        const cbData: string | undefined = ctx.callbackQuery?.data;
-        const isAskCommand = text ? /^\/(ask|assistant)(@\w+)?$/i.test(text) : false;
-        const isNav = (text && ((text.startsWith('/') && !isAskCommand) || DIALOG_EXIT_BUTTONS.has(text)))
-            || cbData === 'main_menu' || cbData === 'menu_main';
-        if (isNav) {
-            pendingClarifications.clear(user.id);
-            await assistantSessions.exit(user.id).catch((e: any) => console.warn('[DIALOG] exit on nav failed:', e?.message));
+            // Страховка: если у пользователя keyboard_version < 1
+            if (((user as any).keyboard_version === null || (user as any).keyboard_version < 1) && ctx.chat?.type === "private") {
+                const uLang = ctx.state.lang || "ru";
+                try {
+                    await ctx.reply(uLang === "en" ? "Quick access buttons below 👇" : "Кнопки быстрого доступа — внизу 👇", getPersistentKeyboard(uLang));
+                    await prisma.user.update({
+                        where: { id: user.id },
+                        data: { keyboard_version: 1 }
+                    });
+                    (user as any).keyboard_version = 1;
+                } catch (e: any) {
+                    console.warn("[KEYBOARD_UPGRADE] Failed to deliver keyboard:", e?.message);
+                }
+            }
         }
     }
+
+    // Handle explicit language selection if it comes early
+    if (ctx.callbackQuery && ctx.callbackQuery.data.startsWith('set_lang_')) {
+        return next();
+    }
+
+    if (ctx.message && ctx.message.text && ctx.message.text.startsWith('/start')) {
+        return next(); // Разрешаем /start
+    }
+
+    if (!ctx.state.user) {
+        return ctx.reply(t(ctx.state.lang, 'Auth.notLinked'));
+    }
+
     return next();
 });
 
@@ -625,113 +578,113 @@ bot.on('message', async (ctx: any, next) => {
 
 // --- AI Assistant ---
 async function showLifestyleAnalysis(ctx: any) {
-  const user = ctx.state.user;
-  if (!user) return;
-  
-  const hasAccess = await checkSubscriptionLevel(ctx, user, 'pro');
-  if (!hasAccess) return;
+    const user = ctx.state.user;
+    if (!user) return;
 
-  await ctx.sendChatAction("typing");
+    const hasAccess = await checkSubscriptionLevel(ctx, user, 'pro');
+    if (!hasAccess) return;
 
-  try {
-    const lang = user.language || 'ru';
-    const analyzingMsg = lang === 'en' ? "🔍 Analyzing data..." : "🔍 Анализирую данные...";
-    const loadingMessage = await ctx.reply(analyzingMsg);
+    await ctx.sendChatAction("typing");
 
-    // Generate both reviews concurrently
-    const [dailyResult, nutrientText] = await Promise.all([
-      generateDailyReview(user.id),
-      generateNutrientReview(user.id, false)
-    ]);
-    const dailyText = typeof dailyResult === 'string' ? dailyResult : dailyResult.text;
+    try {
+        const lang = user.language || 'ru';
+        const analyzingMsg = lang === 'en' ? "🔍 Analyzing data..." : "🔍 Анализирую данные...";
+        const loadingMessage = await ctx.reply(analyzingMsg);
 
-    // Combine them
-    const combinedText = `*Ежедневный свод (Сон, Активность, Гидратация)*\n\n${dailyText}\n\n---\n\n*Нутриентный профиль (Долгосрочные тренды)*\n\n${nutrientText}`;
+        // Generate both reviews concurrently
+        const [dailyResult, nutrientText] = await Promise.all([
+            generateDailyReview(user.id),
+            generateNutrientReview(user.id, false)
+        ]);
+        const dailyText = typeof dailyResult === 'string' ? dailyResult : dailyResult.text;
 
-    // Remove loading message
-    await ctx.telegram.deleteMessage(ctx.chat.id, loadingMessage.message_id).catch(() => {});
+        // Combine them
+        const combinedText = `*Ежедневный свод (Сон, Активность, Гидратация)*\n\n${dailyText}\n\n---\n\n*Нутриентный профиль (Долгосрочные тренды)*\n\n${nutrientText}`;
 
-    if (dailyResult && typeof dailyResult === 'object' && dailyResult.contract) {
-        await recordTopicMentions(user.id, dailyResult.contract);
+        // Remove loading message
+        await ctx.telegram.deleteMessage(ctx.chat.id, loadingMessage.message_id).catch(() => { });
+
+        if (dailyResult && typeof dailyResult === 'object' && dailyResult.contract) {
+            await recordTopicMentions(user.id, dailyResult.contract);
+        }
+        console.log(`[ASSISTANT LOG] User: ${user.id}, Daily + Nutrient Review generated`);
+
+        const btnUp = lang === 'en' ? "👍 Helpful" : "👍 Полезно";
+        const btnDown = lang === 'en' ? "👎 Inaccurate" : "👎 Не точно";
+
+        const htmlText = markdownToHtml(combinedText);
+
+        await ctx.reply(htmlText, {
+            parse_mode: "HTML",
+            ...Markup.inlineKeyboard([
+                [Markup.button.callback(btnUp, "advice_up"), Markup.button.callback(btnDown, "advice_down")]
+            ])
+        });
+
+        await prisma.assistantMessage.create({
+            data: {
+                user_id: user.id,
+                message: combinedText
+            }
+        }).catch((e: any) => console.error("[assistantMessage] save error:", e.message));
+
+        return;
+    } catch (e: any) {
+        console.error("Lifestyle analysis error:", e);
+        return ctx.reply(user.language === 'en' ? "An error occurred while analyzing data. Please try again later." : "Произошла ошибка при анализе данных. Попробуй позже.");
     }
-    console.log(`[ASSISTANT LOG] User: ${user.id}, Daily + Nutrient Review generated`);
-
-    const btnUp = lang === 'en' ? "👍 Helpful" : "👍 Полезно";
-    const btnDown = lang === 'en' ? "👎 Inaccurate" : "👎 Не точно";
-
-    const htmlText = markdownToHtml(combinedText);
-
-    await ctx.reply(htmlText, {
-      parse_mode: "HTML",
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback(btnUp, "advice_up"), Markup.button.callback(btnDown, "advice_down")]
-      ])
-    });
-
-    await prisma.assistantMessage.create({
-      data: {
-        user_id: user.id,
-        message: combinedText
-      }
-    }).catch((e: any) => console.error("[assistantMessage] save error:", e.message));
-
-    return;
-  } catch (e: any) {
-    console.error("Lifestyle analysis error:", e);
-    return ctx.reply(user.language === 'en' ? "An error occurred while analyzing data. Please try again later." : "Произошла ошибка при анализе данных. Попробуй позже.");
-  }
 }
 
 bot.command("analyze", async (ctx: any) => showLifestyleAnalysis(ctx));
 bot.action("lifestyle_analyze", async (ctx: any) => {
-  await ctx.answerCbQuery().catch(() => {});
-  return showLifestyleAnalysis(ctx);
+    await ctx.answerCbQuery().catch(() => { });
+    return showLifestyleAnalysis(ctx);
 });
 
 bot.action("advice_up", async (ctx: any) => {
-  const lang = ctx.state.user?.lang || 'ru';
-  
-  if (ctx.from?.id) {
-    const telegramId = String(ctx.from.id);
-    const user = await prisma.user.findFirst({ where: { telegram_id: telegramId } });
-    if (user) {
-      const lastMessage = await prisma.assistantMessage.findFirst({
-        where: { user_id: user.id },
-        orderBy: { created_at: 'desc' }
-      });
-      if (lastMessage) {
-        await prisma.assistantMessage.update({
-          where: { id: lastMessage.id },
-          data: { feedback: "up" }
-        });
-      }
-    }
-  }
+    const lang = ctx.state.user?.lang || 'ru';
 
-  await ctx.answerCbQuery(lang === 'en' ? "Thanks for your feedback! 👍" : "Спасибо за отзыв! 👍").catch(() => {});
+    if (ctx.from?.id) {
+        const telegramId = String(ctx.from.id);
+        const user = await prisma.user.findFirst({ where: { telegram_id: telegramId } });
+        if (user) {
+            const lastMessage = await prisma.assistantMessage.findFirst({
+                where: { user_id: user.id },
+                orderBy: { created_at: 'desc' }
+            });
+            if (lastMessage) {
+                await prisma.assistantMessage.update({
+                    where: { id: lastMessage.id },
+                    data: { feedback: "up" }
+                });
+            }
+        }
+    }
+
+    await ctx.answerCbQuery(lang === 'en' ? "Thanks for your feedback! 👍" : "Спасибо за отзыв! 👍").catch(() => { });
 });
 
 bot.action("advice_down", async (ctx: any) => {
-  const lang = ctx.state.user?.lang || 'ru';
+    const lang = ctx.state.user?.lang || 'ru';
 
-  if (ctx.from?.id) {
-    const telegramId = String(ctx.from.id);
-    const user = await prisma.user.findFirst({ where: { telegram_id: telegramId } });
-    if (user) {
-      const lastMessage = await prisma.assistantMessage.findFirst({
-        where: { user_id: user.id },
-        orderBy: { created_at: 'desc' }
-      });
-      if (lastMessage) {
-        await prisma.assistantMessage.update({
-          where: { id: lastMessage.id },
-          data: { feedback: "down" }
-        });
-      }
+    if (ctx.from?.id) {
+        const telegramId = String(ctx.from.id);
+        const user = await prisma.user.findFirst({ where: { telegram_id: telegramId } });
+        if (user) {
+            const lastMessage = await prisma.assistantMessage.findFirst({
+                where: { user_id: user.id },
+                orderBy: { created_at: 'desc' }
+            });
+            if (lastMessage) {
+                await prisma.assistantMessage.update({
+                    where: { id: lastMessage.id },
+                    data: { feedback: "down" }
+                });
+            }
+        }
     }
-  }
 
-  await ctx.answerCbQuery(lang === 'en' ? "Thanks for your feedback! We will take it into account. 👎" : "Спасибо за отзыв! Учтем. 👎").catch(() => {});
+    await ctx.answerCbQuery(lang === 'en' ? "Thanks for your feedback! We will take it into account. 👎" : "Спасибо за отзыв! Учтем. 👎").catch(() => { });
 });
 
 // --- Health Export Shortcut ---
@@ -739,7 +692,7 @@ async function handleAppleHealthLink(ctx: any) {
     try {
         const telegramId = String(ctx.from.id);
         let user = await prisma.user.findFirst({ where: { telegram_id: telegramId } });
-        
+
         const lang = ctx.state?.lang || user?.language || 'ru';
 
         if (!user) {
@@ -761,18 +714,18 @@ async function handleAppleHealthLink(ctx: any) {
         const shortcutLinkEn = 'https://www.icloud.com/shortcuts/8df0593c18b14952926fd15bc3271777'; // TODO: Update when EN link is ready
 
         const msgRu = `🍏 **Интеграция с Apple Health**\n\n` +
-                      `Ваш уникальный токен для безопасной передачи данных отправлен следующим сообщением (нажмите на него, чтобы скопировать).\n\n` +
-                      `**Инструкция:**\n` +
-                      `1. Скачайте Быструю команду (Shortcut) по ссылке: ${shortcutLinkRu}\n` +
-                      `2. При установке вставьте ваш уникальный токен.\n` +
-                      `3. Готово! Команда будет собирать ВСР, пульс во время сна и шаги и отправлять их в наш сервис.`;
-                      
+            `Ваш уникальный токен для безопасной передачи данных отправлен следующим сообщением (нажмите на него, чтобы скопировать).\n\n` +
+            `**Инструкция:**\n` +
+            `1. Скачайте Быструю команду (Shortcut) по ссылке: ${shortcutLinkRu}\n` +
+            `2. При установке вставьте ваш уникальный токен.\n` +
+            `3. Готово! Команда будет собирать ВСР, пульс во время сна и шаги и отправлять их в наш сервис.`;
+
         const msgEn = `🍏 **Apple Health Integration**\n\n` +
-                      `Your unique token for secure data transfer is sent in the next message (tap it to copy).\n\n` +
-                      `**Instructions:**\n` +
-                      `1. Download the Shortcut from this link: ${shortcutLinkEn}\n` +
-                      `2. Paste your unique token during installation.\n` +
-                      `3. All set! The shortcut will automatically collect HRV, sleeping heart rate, and steps, sending them to our service.`;
+            `Your unique token for secure data transfer is sent in the next message (tap it to copy).\n\n` +
+            `**Instructions:**\n` +
+            `1. Download the Shortcut from this link: ${shortcutLinkEn}\n` +
+            `2. Paste your unique token during installation.\n` +
+            `3. All set! The shortcut will automatically collect HRV, sleeping heart rate, and steps, sending them to our service.`;
 
         const msg = lang === 'en' ? msgEn : msgRu;
 
@@ -802,16 +755,16 @@ bot.command('stats', async (ctx: any) => {
     try {
         const now = new Date();
         const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-        
+
         const totalUsers = await prisma.user.count();
         const newUsers = await prisma.user.count({ where: { created_at: { gte: yesterday } } });
-        
+
         const totalPro = await prisma.user.count({ where: { role: { in: ['PRO', 'admin', 'employee'] } } });
-        const newPro = await prisma.user.count({ 
-            where: { 
+        const newPro = await prisma.user.count({
+            where: {
                 role: { in: ['PRO', 'admin', 'employee'] },
-                created_at: { gte: yesterday } 
-            } 
+                created_at: { gte: yesterday }
+            }
         });
 
         const activeTrials = await prisma.user.count({
@@ -831,335 +784,335 @@ bot.command('stats', async (ctx: any) => {
 });
 
 bot.command('start', async (ctx: any) => {
-  const args = ctx.message.text.split(' ');
-  const payload = args[1] || null;
-  const tgId = ctx.from?.id ? ctx.from.id.toString() : null;
-  const parsed = parseBotStartPayload(payload);
-  const botSessionId = tgId ? `tg_${tgId}` : "tg_unknown";
+    const args = ctx.message.text.split(' ');
+    const payload = args[1] || null;
+    const tgId = ctx.from?.id ? ctx.from.id.toString() : null;
+    const parsed = parseBotStartPayload(payload);
+    const botSessionId = tgId ? `tg_${tgId}` : "tg_unknown";
 
-  // Set chat menu button to clean cabinet WebApp URL
-  try {
-      const userLang = ctx.state?.lang || (ctx.from?.language_code === "en" ? "en" : "ru");
-      await ctx.setChatMenuButton({
-          type: "web_app",
-          text: userLang === "en" ? "Cabinet" : "Кабинет",
-          web_app: { url: getCabinetWebAppUrl(userLang) }
-      });
-  } catch (menuErr) {
-      console.warn("[BOT] Failed to setChatMenuButton in /start:", menuErr);
-  }
-
-  // Хелпер логирования bot_start с безопасными метаданными и признаком повторного запуска
-  const logStartEvent = async (resolvedUser: any | null, isReturningUser: boolean) => {
-      const isInternal = Boolean(
-          parsed.isInternalTest ||
-          resolvedUser?.role === 'admin' ||
-          isInternalUserId(resolvedUser?.id)
-      );
-      await logBotEvent('bot_start', {
-          userId: resolvedUser?.id || null,
-          sessionId: botSessionId,
-          utmSource: parsed.utm_source,
-          utmMedium: parsed.utm_medium,
-          utmCampaign: parsed.utm_campaign,
-          utmContent: parsed.utm_content,
-          isInternal,
-          meta: {
-              payload: parsed.safePayload,
-              payload_kind: parsed.kind,
-              is_returning_user: isReturningUser,
-              via_portal: parsed.viaPortal,
-              portal_entry: parsed.portalEntry,
-              ...(isReturningUser && resolvedUser?.utm_source
-                  ? { user_acquisition_source: resolvedUser.utm_source }
-                  : {}),
-              tg_id: tgId
-          }
-      });
-  };
-
-  // 1. Специальная команда марафона
-  if (parsed.kind === 'marathon') {
-      await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
-      const user = ctx.state.user;
-      const lang = ctx.state.lang || 'ru';
-      if (!user) {
-          return ctx.reply(t(lang, 'Marathon.startInviteNeedLink'));
-      }
-      return await handleMarathonJoinLogic(ctx, user, lang);
-  }
-
-  let refId: string | null = parsed.refId;
-  const squadId: string | null = parsed.squadId;
-
-  if (squadId) {
-      const squad = await prisma.squad.findUnique({ where: { id: squadId } });
-      if (squad) refId = squad.creator_id;
-  }
-
-  const handleUserReferral = async (currentUser: any, rId: string | null) => {
-      if (!rId || rId === currentUser?.id) return currentUser;
-      if (currentUser && !currentUser.referrer_id) {
-          const referrer = await prisma.user.findUnique({ where: { id: rId } });
-          if (referrer && referrer.id !== currentUser.id) {
-              console.log(`[AUTH] Updating referrer for existing user ${currentUser.id} -> ${referrer.id}`);
-              return await prisma.user.update({
-                  where: { id: currentUser.id },
-                  data: { referrer_id: referrer.id }
-              });
-          }
-      }
-      return currentUser;
-  };
-
-  const joinSquadIfNeeded = async (user: any) => {
-      if (squadId) {
-          try {
-              const { joinSquad } = await import('../src/lib/squads/squadService');
-              const joined = await joinSquad(squadId, user.id);
-              if (joined) {
-                  await ctx.reply(ctx.state.lang === 'en' ? "✅ You successfully joined the Squad!" : "✅ Вы успешно присоединились к марафону (Скваду)!");
-              } else {
-                  await ctx.reply(ctx.state.lang === 'en' ? "ℹ️ You are already in this Squad." : "ℹ️ Вы уже участвуете в этом марафоне.");
-              }
-          } catch (e: any) {
-              console.error(e);
-          }
-      }
-  };
-
-  // 2. Проверяем, не является ли payload служебной привязкой (lt_<token>, legacy link_<uuid> или legacy base64-email).
-  // Маркетинговые payload (ig_*, yt_*, web_*) строго исключены из email-распознавания в parseBotStartPayload.
-  const email: string | null = parsed.legacyEmail;
-  const linkUserId: string | null = parsed.linkUserId;
-  const linkToken: string | null = parsed.linkToken;
-
-  // 3. Telegram-First онбординг для ВСЕХ пользователей без email/link привязки
-  if (!email && !linkUserId && !linkToken && tgId) {
-      const autoEmail = `tg_${tgId}@vireyou.com`;
-      let userRecord = await prisma.user.findFirst({
-          where: {
-              OR: [
-                  { telegram_id: tgId },
-                  { email: autoEmail }
-              ]
-          }
-      });
-
-      if (!userRecord) {
-          // Создаем Telegram-first пользователя с сохранением первоначального источника привлечения
-          const userLang = detectTimezoneFromLang(ctx.from?.language_code) === 'Europe/Moscow' ? 'ru' : 'en';
-          const userTz = detectTimezoneFromLang(ctx.from?.language_code);
-          const safeStartParam = parsed.isSensitive ? null : (parsed.rawPayload || null);
-
-          let createdNew = false;
-          try {
-              userRecord = await prisma.user.create({
-                  data: {
-                      id: crypto.randomUUID(),
-                      email: autoEmail,
-                      telegram_id: tgId,
-                      telegram_username: ctx.from?.username || null,
-                      role: 'client',
-                      full_name: ctx.from?.first_name || 'Спортсмен',
-                      language: userLang,
-                      timezone: userTz,
-                      referrer_id: (refId && refId !== tgId) ? refId : null,
-                      subscription_expires_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days free trial
-                      start_param: safeStartParam,
-                      utm_source: parsed.utm_source,
-                      utm_medium: parsed.utm_medium,
-                      utm_campaign: parsed.utm_campaign,
-                      utm_content: parsed.utm_content
-                  }
-              });
-              createdNew = true;
-          } catch (createErr: any) {
-              // Защита от двойного учёта регистрации при параллельном /start (P2002)
-              if (createErr?.code === 'P2002' || (createErr?.message && createErr.message.includes('P2002'))) {
-                  userRecord = await prisma.user.findFirst({
-                      where: { OR: [{ telegram_id: tgId }, { email: autoEmail }] }
-                  });
-              } else {
-                  throw createErr;
-              }
-          }
-
-          if (createdNew && userRecord) {
-              await logStartEvent(userRecord, false);
-
-              // Событие bot_signup — строго один раз при создании профиля
-              await logBotEvent('bot_signup', {
-                  userId: userRecord.id,
-                  sessionId: botSessionId,
-                  utmSource: parsed.utm_source,
-                  utmMedium: parsed.utm_medium,
-                  utmCampaign: parsed.utm_campaign,
-                  utmContent: parsed.utm_content,
-                  isInternal: Boolean(parsed.isInternalTest || isInternalUserId(userRecord.id)),
-                  meta: {
-                      tg_id: tgId,
-                      payload: parsed.safePayload,
-                      payload_kind: parsed.kind,
-                      via_portal: parsed.viaPortal,
-                      portal_entry: parsed.portalEntry
-                  }
-              });
-
-              ctx.state.user = userRecord;
-              ctx.state.lang = userRecord.language || 'ru';
-
-              await joinSquadIfNeeded(userRecord);
-
-              if (payload?.startsWith("web_protein")) {
-                  let proteinTargetStr = "";
-                  try {
-                      const latestProtein = await prisma.test_results.findFirst({
-                          where: { user_id: userRecord.id, test_type: "protein" },
-                          orderBy: { created_at: "desc" }
-                      });
-                      if (latestProtein?.raw_data) {
-                          const raw = latestProtein.raw_data as any;
-                          if (raw.gramsLow && raw.gramsHigh) {
-                              proteinTargetStr = ctx.state.lang === "en"
-                                  ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
-                                  : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
-                          }
-                      }
-                  } catch (e) {}
-
-                  const greeting = ctx.state.lang === "en"
-                      ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
-                      : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
-                  return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
-              }
-
-              // Первое сообщение: короткое приветствие и сразу призыв отправить еду
-              const welcomeMsg = ctx.state.lang === 'en'
-                  ? "👋 Hello! I am your longevity and nutrition assistant VIReYou.\n💬 Write or speak in your own words — food, water, sleep, activity. For example: «1 liter of water», «30 minute walk», «7 hours sleep».\n\nSend a photo of your plate or use voice to tell me what you ate — I will analyze almost 30 nutrients."
-                  : "👋 Здравствуйте! Я ассистент VIReYou по питанию и долголетию.\n💬 Пишите или наговаривайте своими словами — еду, воду, сон, активность. Например: «литр воды», «30 минут прогулки», «сон 7 часов».\n\nПришлите фото тарелки или голосом расскажите, что было на обед или перекус — я разберу почти 30 нутриентов.";
-              return ctx.reply(welcomeMsg, getPersistentKeyboard(ctx.state.lang));
-          }
-      }
-
-      if (userRecord) {
-          // Пользователь уже существует:
-          // - НЕ перезаписываем исторический источник привлечения (start_param / utm_*)
-          // - НЕ логируем повторный bot_signup
-          // - Логируем bot_start с источником конкретного повторного запуска и is_returning_user = true
-          let existingUser = userRecord;
-          existingUser = await handleUserReferral(existingUser, refId);
-          if (ctx.from?.username && existingUser.telegram_username !== ctx.from.username) {
-              existingUser = await prisma.user.update({
-                  where: { id: existingUser.id },
-                  data: { telegram_username: ctx.from.username }
-              });
-          }
-
-          await logStartEvent(existingUser, true);
-
-          ctx.state.user = existingUser;
-          ctx.state.lang = existingUser.language || 'ru';
-
-          await joinSquadIfNeeded(existingUser);
-          if (payload?.startsWith("web_protein")) {
-              let proteinTargetStr = "";
-              try {
-                  const latestProtein = await prisma.test_results.findFirst({
-                      where: { user_id: existingUser.id, test_type: "protein" },
-                      orderBy: { created_at: "desc" }
-                  });
-                  if (latestProtein?.raw_data) {
-                      const raw = latestProtein.raw_data as any;
-                      if (raw.gramsLow && raw.gramsHigh) {
-                          proteinTargetStr = ctx.state.lang === "en"
-                              ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
-                              : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
-                      }
-                  }
-              } catch (e) {}
-
-              const greeting = ctx.state.lang === "en"
-                  ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
-                  : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
-              return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
-          }
-
-          return sendWelcomeMenu(ctx, existingUser);
-      }
-  }
-
-  // 4. Безопасная одноразовая привязка по криптографическому токену lt_<32hex> (DEV-001 п. 4)
-  if (linkToken) {
+    // Set chat menu button to clean cabinet WebApp URL
     try {
-        const targetUserId = await consumeOneTimeTelegramLinkToken(linkToken);
-        if (!targetUserId) {
-            await logStartEvent(null, false);
-            return ctx.reply("❌ Ссылка для привязки Telegram недействительна, уже использована или истекла (срок действия — 15 минут). Обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз.");
-        }
-
-        const user = await prisma.user.findUnique({ where: { id: targetUserId } });
-        if (!user) {
-            await logStartEvent(null, false);
-            return ctx.reply("❌ Аккаунт не найден. Попробуйте ещё раз из личного кабинета на vireyou.com.");
-        }
-
-        const tgIdStr = ctx.from.id.toString();
-
-        // Защита от конфликта привязки: не перезаписываем и не удаляем существующие профили
-        if (user.telegram_id && user.telegram_id !== tgIdStr) {
-            await logStartEvent(user, true);
-            return ctx.reply("⚠️ К этому профилю VIReYou уже привязан другой Telegram-аккаунт. Для смены привязки обратитесь в поддержку.");
-        }
-
-        const existingTgOwner = await prisma.user.findFirst({
-            where: { telegram_id: tgIdStr, id: { not: user.id } },
-            select: { id: true }
+        const userLang = ctx.state?.lang || (ctx.from?.language_code === "en" ? "en" : "ru");
+        await ctx.setChatMenuButton({
+            type: "web_app",
+            text: userLang === "en" ? "Cabinet" : "Кабинет",
+            web_app: { url: getCabinetWebAppUrl(userLang) }
         });
-        if (existingTgOwner) {
-            await logStartEvent(user, true);
-            return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Автоматическое объединение отключено в целях безопасности — напишите в поддержку.");
-        }
-
-        const autoTz = detectTimezoneFromLang(ctx.from.language_code);
-        const updateData: any = {
-            telegram_id: tgIdStr,
-            telegram_username: ctx.from.username || null
-        };
-        if (!(user as any).timezone || (user as any).timezone === 'Europe/Moscow') {
-            updateData.timezone = autoTz;
-        }
-
-        const updatedUser = await prisma.user.update({
-            where: { id: user.id },
-            data: updateData
-        });
-
-        await logStartEvent(updatedUser, true);
-
-        ctx.state.user = updatedUser;
-        ctx.state.lang = updatedUser.language || 'ru';
-        await ctx.reply("✅ Telegram успешно привязан! Добро пожаловать.");
-        await joinSquadIfNeeded(updatedUser);
-        return sendWelcomeMenu(ctx, updatedUser);
-    } catch (e: any) {
-        if (e?.code === 'P2002' || (e?.message && e.message.includes('P2002'))) {
-            return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Обратитесь в поддержку.");
-        }
-        console.error("One-time Telegram link error:", e);
-        return ctx.reply("❌ Произошла ошибка при привязке. Пожалуйста, обратитесь в поддержку.");
+    } catch (menuErr) {
+        console.warn("[BOT] Failed to setChatMenuButton in /start:", menuErr);
     }
-  }
 
-  // 5. Legacy raw link_<uuid> и base64-email отключены (DEV-001 п. 4: нельзя привязывать аккаунт по одному UUID/email)
-  if (linkUserId || email) {
-      await logStartEvent(null, false);
-      return ctx.reply("⚠️ Устаревшая ссылка привязки отключена в целях безопасности. Пожалуйста, обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз для получения одноразовой ссылки.");
-  }
+    // Хелпер логирования bot_start с безопасными метаданными и признаком повторного запуска
+    const logStartEvent = async (resolvedUser: any | null, isReturningUser: boolean) => {
+        const isInternal = Boolean(
+            parsed.isInternalTest ||
+            resolvedUser?.role === 'admin' ||
+            isInternalUserId(resolvedUser?.id)
+        );
+        await logBotEvent('bot_start', {
+            userId: resolvedUser?.id || null,
+            sessionId: botSessionId,
+            utmSource: parsed.utm_source,
+            utmMedium: parsed.utm_medium,
+            utmCampaign: parsed.utm_campaign,
+            utmContent: parsed.utm_content,
+            isInternal,
+            meta: {
+                payload: parsed.safePayload,
+                payload_kind: parsed.kind,
+                is_returning_user: isReturningUser,
+                via_portal: parsed.viaPortal,
+                portal_entry: parsed.portalEntry,
+                ...(isReturningUser && resolvedUser?.utm_source
+                    ? { user_acquisition_source: resolvedUser.utm_source }
+                    : {}),
+                tg_id: tgId
+            }
+        });
+    };
 
-  // Fallback
-  await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
-  return ctx.reply(t(ctx.state.lang, 'Auth.userNotFound'));
+    // 1. Специальная команда марафона
+    if (parsed.kind === 'marathon') {
+        await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
+        const user = ctx.state.user;
+        const lang = ctx.state.lang || 'ru';
+        if (!user) {
+            return ctx.reply(t(lang, 'Marathon.startInviteNeedLink'));
+        }
+        return await handleMarathonJoinLogic(ctx, user, lang);
+    }
+
+    let refId: string | null = parsed.refId;
+    const squadId: string | null = parsed.squadId;
+
+    if (squadId) {
+        const squad = await prisma.squad.findUnique({ where: { id: squadId } });
+        if (squad) refId = squad.creator_id;
+    }
+
+    const handleUserReferral = async (currentUser: any, rId: string | null) => {
+        if (!rId || rId === currentUser?.id) return currentUser;
+        if (currentUser && !currentUser.referrer_id) {
+            const referrer = await prisma.user.findUnique({ where: { id: rId } });
+            if (referrer && referrer.id !== currentUser.id) {
+                console.log(`[AUTH] Updating referrer for existing user ${currentUser.id} -> ${referrer.id}`);
+                return await prisma.user.update({
+                    where: { id: currentUser.id },
+                    data: { referrer_id: referrer.id }
+                });
+            }
+        }
+        return currentUser;
+    };
+
+    const joinSquadIfNeeded = async (user: any) => {
+        if (squadId) {
+            try {
+                const { joinSquad } = await import('../src/lib/squads/squadService');
+                const joined = await joinSquad(squadId, user.id);
+                if (joined) {
+                    await ctx.reply(ctx.state.lang === 'en' ? "✅ You successfully joined the Squad!" : "✅ Вы успешно присоединились к марафону (Скваду)!");
+                } else {
+                    await ctx.reply(ctx.state.lang === 'en' ? "ℹ️ You are already in this Squad." : "ℹ️ Вы уже участвуете в этом марафоне.");
+                }
+            } catch (e: any) {
+                console.error(e);
+            }
+        }
+    };
+
+    // 2. Проверяем, не является ли payload служебной привязкой (lt_<token>, legacy link_<uuid> или legacy base64-email).
+    // Маркетинговые payload (ig_*, yt_*, web_*) строго исключены из email-распознавания в parseBotStartPayload.
+    const email: string | null = parsed.legacyEmail;
+    const linkUserId: string | null = parsed.linkUserId;
+    const linkToken: string | null = parsed.linkToken;
+
+    // 3. Telegram-First онбординг для ВСЕХ пользователей без email/link привязки
+    if (!email && !linkUserId && !linkToken && tgId) {
+        const autoEmail = `tg_${tgId}@vireyou.com`;
+        let userRecord = await prisma.user.findFirst({
+            where: {
+                OR: [
+                    { telegram_id: tgId },
+                    { email: autoEmail }
+                ]
+            }
+        });
+
+        if (!userRecord) {
+            // Создаем Telegram-first пользователя с сохранением первоначального источника привлечения
+            const userLang = detectTimezoneFromLang(ctx.from?.language_code) === 'Europe/Moscow' ? 'ru' : 'en';
+            const userTz = detectTimezoneFromLang(ctx.from?.language_code);
+            const safeStartParam = parsed.isSensitive ? null : (parsed.rawPayload || null);
+
+            let createdNew = false;
+            try {
+                userRecord = await prisma.user.create({
+                    data: {
+                        id: crypto.randomUUID(),
+                        email: autoEmail,
+                        telegram_id: tgId,
+                        telegram_username: ctx.from?.username || null,
+                        role: 'client',
+                        full_name: ctx.from?.first_name || 'Спортсмен',
+                        language: userLang,
+                        timezone: userTz,
+                        referrer_id: (refId && refId !== tgId) ? refId : null,
+                        subscription_expires_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days free trial
+                        start_param: safeStartParam,
+                        utm_source: parsed.utm_source,
+                        utm_medium: parsed.utm_medium,
+                        utm_campaign: parsed.utm_campaign,
+                        utm_content: parsed.utm_content
+                    }
+                });
+                createdNew = true;
+            } catch (createErr: any) {
+                // Защита от двойного учёта регистрации при параллельном /start (P2002)
+                if (createErr?.code === 'P2002' || (createErr?.message && createErr.message.includes('P2002'))) {
+                    userRecord = await prisma.user.findFirst({
+                        where: { OR: [{ telegram_id: tgId }, { email: autoEmail }] }
+                    });
+                } else {
+                    throw createErr;
+                }
+            }
+
+            if (createdNew && userRecord) {
+                await logStartEvent(userRecord, false);
+
+                // Событие bot_signup — строго один раз при создании профиля
+                await logBotEvent('bot_signup', {
+                    userId: userRecord.id,
+                    sessionId: botSessionId,
+                    utmSource: parsed.utm_source,
+                    utmMedium: parsed.utm_medium,
+                    utmCampaign: parsed.utm_campaign,
+                    utmContent: parsed.utm_content,
+                    isInternal: Boolean(parsed.isInternalTest || isInternalUserId(userRecord.id)),
+                    meta: {
+                        tg_id: tgId,
+                        payload: parsed.safePayload,
+                        payload_kind: parsed.kind,
+                        via_portal: parsed.viaPortal,
+                        portal_entry: parsed.portalEntry
+                    }
+                });
+
+                ctx.state.user = userRecord;
+                ctx.state.lang = userRecord.language || 'ru';
+
+                await joinSquadIfNeeded(userRecord);
+
+                if (payload?.startsWith("web_protein")) {
+                    let proteinTargetStr = "";
+                    try {
+                        const latestProtein = await prisma.test_results.findFirst({
+                            where: { user_id: userRecord.id, test_type: "protein" },
+                            orderBy: { created_at: "desc" }
+                        });
+                        if (latestProtein?.raw_data) {
+                            const raw = latestProtein.raw_data as any;
+                            if (raw.gramsLow && raw.gramsHigh) {
+                                proteinTargetStr = ctx.state.lang === "en"
+                                    ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
+                                    : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
+                            }
+                        }
+                    } catch (e) { }
+
+                    const greeting = ctx.state.lang === "en"
+                        ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
+                        : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
+                    return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
+                }
+
+                // Первое сообщение: короткое приветствие и сразу призыв отправить еду
+                const welcomeMsg = ctx.state.lang === 'en'
+                    ? "👋 Hello! I am your longevity and nutrition assistant VIReYou.\n💬 Write or speak in your own words — food, water, sleep, activity. For example: «1 liter of water», «30 minute walk», «7 hours sleep».\n\nSend a photo of your plate or use voice to tell me what you ate — I will analyze almost 30 nutrients."
+                    : "👋 Здравствуйте! Я ассистент VIReYou по питанию и долголетию.\n💬 Пишите или наговаривайте своими словами — еду, воду, сон, активность. Например: «литр воды», «30 минут прогулки», «сон 7 часов».\n\nПришлите фото тарелки или голосом расскажите, что было на обед или перекус — я разберу почти 30 нутриентов.";
+                return ctx.reply(welcomeMsg, getPersistentKeyboard(ctx.state.lang));
+            }
+        }
+
+        if (userRecord) {
+            // Пользователь уже существует:
+            // - НЕ перезаписываем исторический источник привлечения (start_param / utm_*)
+            // - НЕ логируем повторный bot_signup
+            // - Логируем bot_start с источником конкретного повторного запуска и is_returning_user = true
+            let existingUser = userRecord;
+            existingUser = await handleUserReferral(existingUser, refId);
+            if (ctx.from?.username && existingUser.telegram_username !== ctx.from.username) {
+                existingUser = await prisma.user.update({
+                    where: { id: existingUser.id },
+                    data: { telegram_username: ctx.from.username }
+                });
+            }
+
+            await logStartEvent(existingUser, true);
+
+            ctx.state.user = existingUser;
+            ctx.state.lang = existingUser.language || 'ru';
+
+            await joinSquadIfNeeded(existingUser);
+            if (payload?.startsWith("web_protein")) {
+                let proteinTargetStr = "";
+                try {
+                    const latestProtein = await prisma.test_results.findFirst({
+                        where: { user_id: existingUser.id, test_type: "protein" },
+                        orderBy: { created_at: "desc" }
+                    });
+                    if (latestProtein?.raw_data) {
+                        const raw = latestProtein.raw_data as any;
+                        if (raw.gramsLow && raw.gramsHigh) {
+                            proteinTargetStr = ctx.state.lang === "en"
+                                ? ` Your target from the portal: ${raw.gramsLow}–${raw.gramsHigh} g per day.`
+                                : ` Ваш ориентир с портала: ${raw.gramsLow}–${raw.gramsHigh} г в день.`;
+                        }
+                    }
+                } catch (e) { }
+
+                const greeting = ctx.state.lang === "en"
+                    ? `📸 Take a photo of your plate — I will show how much protein is in it.${proteinTargetStr}`
+                    : `📸 Сфотографируйте тарелку — покажу, сколько в ней белка.${proteinTargetStr}`;
+                return ctx.reply(greeting, getPersistentKeyboard(ctx.state.lang));
+            }
+
+            return sendWelcomeMenu(ctx, existingUser);
+        }
+    }
+
+    // 4. Безопасная одноразовая привязка по криптографическому токену lt_<32hex> (DEV-001 п. 4)
+    if (linkToken) {
+        try {
+            const targetUserId = await consumeOneTimeTelegramLinkToken(linkToken);
+            if (!targetUserId) {
+                await logStartEvent(null, false);
+                return ctx.reply("❌ Ссылка для привязки Telegram недействительна, уже использована или истекла (срок действия — 15 минут). Обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз.");
+            }
+
+            const user = await prisma.user.findUnique({ where: { id: targetUserId } });
+            if (!user) {
+                await logStartEvent(null, false);
+                return ctx.reply("❌ Аккаунт не найден. Попробуйте ещё раз из личного кабинета на vireyou.com.");
+            }
+
+            const tgIdStr = ctx.from.id.toString();
+
+            // Защита от конфликта привязки: не перезаписываем и не удаляем существующие профили
+            if (user.telegram_id && user.telegram_id !== tgIdStr) {
+                await logStartEvent(user, true);
+                return ctx.reply("⚠️ К этому профилю VIReYou уже привязан другой Telegram-аккаунт. Для смены привязки обратитесь в поддержку.");
+            }
+
+            const existingTgOwner = await prisma.user.findFirst({
+                where: { telegram_id: tgIdStr, id: { not: user.id } },
+                select: { id: true }
+            });
+            if (existingTgOwner) {
+                await logStartEvent(user, true);
+                return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Автоматическое объединение отключено в целях безопасности — напишите в поддержку.");
+            }
+
+            const autoTz = detectTimezoneFromLang(ctx.from.language_code);
+            const updateData: any = {
+                telegram_id: tgIdStr,
+                telegram_username: ctx.from.username || null
+            };
+            if (!(user as any).timezone || (user as any).timezone === 'Europe/Moscow') {
+                updateData.timezone = autoTz;
+            }
+
+            const updatedUser = await prisma.user.update({
+                where: { id: user.id },
+                data: updateData
+            });
+
+            await logStartEvent(updatedUser, true);
+
+            ctx.state.user = updatedUser;
+            ctx.state.lang = updatedUser.language || 'ru';
+            await ctx.reply("✅ Telegram успешно привязан! Добро пожаловать.");
+            await joinSquadIfNeeded(updatedUser);
+            return sendWelcomeMenu(ctx, updatedUser);
+        } catch (e: any) {
+            if (e?.code === 'P2002' || (e?.message && e.message.includes('P2002'))) {
+                return ctx.reply("⚠️ Этот Telegram-аккаунт уже привязан к другому профилю VIReYou. Обратитесь в поддержку.");
+            }
+            console.error("One-time Telegram link error:", e);
+            return ctx.reply("❌ Произошла ошибка при привязке. Пожалуйста, обратитесь в поддержку.");
+        }
+    }
+
+    // 5. Legacy raw link_<uuid> и base64-email отключены (DEV-001 п. 4: нельзя привязывать аккаунт по одному UUID/email)
+    if (linkUserId || email) {
+        await logStartEvent(null, false);
+        return ctx.reply("⚠️ Устаревшая ссылка привязки отключена в целях безопасности. Пожалуйста, обновите страницу личного кабинета на vireyou.com и нажмите «Подключить Telegram» ещё раз для получения одноразовой ссылки.");
+    }
+
+    // Fallback
+    await logStartEvent(ctx.state?.user || null, Boolean(ctx.state?.user));
+    return ctx.reply(t(ctx.state.lang, 'Auth.userNotFound'));
 });
 
 bot.command('menu', async (ctx: any) => {
@@ -1255,8 +1208,8 @@ async function handleMarathonJoinLogic(ctx: any, user: any, lang: string) {
     try {
         const result = await prisma.$transaction(async (tx) => {
             const count = await tx.user.count({ where: { is_marathon_participant: true } });
-            
-            let limit = 10; 
+
+            let limit = 10;
             const limitSetting = await tx.systemSetting.findUnique({ where: { key: 'marathon_limit' } });
             if (limitSetting) limit = parseInt(limitSetting.value);
 
@@ -1280,7 +1233,7 @@ async function handleMarathonJoinLogic(ctx: any, user: any, lang: string) {
         if (result.newCount && result.limit && result.newCount >= result.limit) {
             const channelIdSetting = await prisma.systemSetting.findUnique({ where: { key: 'marathon_channel_id' } });
             const msgIdSetting = await prisma.systemSetting.findUnique({ where: { key: 'marathon_broadcast_msg_id' } });
-            
+
             if (channelIdSetting && msgIdSetting) {
                 try {
                     await bot.telegram.editMessageText(
@@ -1334,7 +1287,7 @@ bot.command('marathon_set_channel', async (ctx: any) => {
     if (!user || user.role !== 'admin') return;
     const args = ctx.message.text.split(' ');
     if (args.length < 2) return ctx.reply("Использование: /marathon_set_channel <ID>");
-    
+
     const channelId = args[1];
     await prisma.systemSetting.upsert({
         where: { key: 'marathon_channel_id' },
@@ -1357,7 +1310,7 @@ bot.command('marathon_status', async (ctx: any) => {
         const count = await prisma.user.count({ where: { is_marathon_participant: true } });
         const limitSetting = await prisma.systemSetting.findUnique({ where: { key: 'marathon_limit' } });
         const channelSetting = await prisma.systemSetting.findUnique({ where: { key: 'marathon_channel_id' } });
-        
+
         const limit = limitSetting ? limitSetting.value : '2';
         const channelId = channelSetting ? channelSetting.value : 'не настроен';
 
@@ -1379,12 +1332,12 @@ bot.command('clear_topics', async (ctx: any) => {
     if (!user) return;
     try {
         const startOfDay = new Date();
-        startOfDay.setHours(0,0,0,0);
+        startOfDay.setHours(0, 0, 0, 0);
         const res = await prisma.topicMention.deleteMany({
             where: { user_id: user.id, mentioned_at: { gte: startOfDay } }
         });
         ctx.reply(`Очищено ${res.count} упоминаний за сегодня.`);
-    } catch(e) {
+    } catch (e) {
         ctx.reply("Ошибка при очистке");
     }
 });
@@ -1452,8 +1405,8 @@ bot.command('marathon_invite', async (ctx: any) => {
         }
 
         const buttons = usersToInvite.map(u => {
-            const displayName = u.full_name && u.full_name !== 'клиент' 
-                ? `${u.full_name} (${u.email})` 
+            const displayName = u.full_name && u.full_name !== 'клиент'
+                ? `${u.full_name} (${u.email})`
                 : u.email;
             return [
                 Markup.button.callback(t(lang, 'Marathon.adminInviteBtn', { name: displayName }), `invite_user:${u.id}`)
@@ -1471,7 +1424,7 @@ bot.action(/^invite_user:(.+)$/, async (ctx: any) => {
     const userId = ctx.match[1];
     const admin = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
-    
+
     if (!admin || admin.role !== 'admin') return ctx.answerCbQuery("Доступ запрещен");
 
     try {
@@ -1479,7 +1432,7 @@ bot.action(/^invite_user:(.+)$/, async (ctx: any) => {
         if (!targetUser || !targetUser.telegram_id) return ctx.answerCbQuery("Пользователь не найден");
 
         // Send personal invite to target user
-        await bot.telegram.sendMessage(targetUser.telegram_id, t(targetUser.language || 'ru', 'Marathon.invitationText'), 
+        await bot.telegram.sendMessage(targetUser.telegram_id, t(targetUser.language || 'ru', 'Marathon.invitationText'),
             Markup.inlineKeyboard([
                 [Markup.button.callback(t(targetUser.language || 'ru', 'Marathon.invitePersonal'), 'marathon_join_confirmed')]
             ])
@@ -1498,7 +1451,7 @@ bot.action('marathon_join_confirmed', async (ctx: any) => {
     const lang = ctx.state.lang || 'ru';
     if (!user) return ctx.answerCbQuery(t(lang, 'Auth.notLinked'));
     await handleMarathonJoinLogic(ctx, user, lang);
-    await ctx.answerCbQuery().catch(() => {});
+    await ctx.answerCbQuery().catch(() => { });
 });
 
 bot.command('marathon_broadcast', async (ctx: any) => {
@@ -1611,10 +1564,10 @@ function calculateTargetDate(localTodayStr: string, offset: number): Date {
 }
 
 async function sendLanguagePrompt(ctx: any) {
-  const lang = ctx.state.lang || 'ru';
-  await ctx.reply(t(lang, 'Auth.langPrompt'), Markup.inlineKeyboard([
-      [Markup.button.callback('🇷🇺 Русский', 'set_lang_ru'), Markup.button.callback('🇬🇧 English', 'set_lang_en')]
-  ]));
+    const lang = ctx.state.lang || 'ru';
+    await ctx.reply(t(lang, 'Auth.langPrompt'), Markup.inlineKeyboard([
+        [Markup.button.callback('🇷🇺 Русский', 'set_lang_ru'), Markup.button.callback('🇬🇧 English', 'set_lang_en')]
+    ]));
 }
 
 bot.action('set_lang_ru', async (ctx: any) => {
@@ -1635,14 +1588,14 @@ bot.action('settings_language', async (ctx: any) => {
 async function saveLanguageAndMenu(ctx: any, lang: string) {
     const user = ctx.state.user;
     if (!user) return ctx.reply("❌ User not found.");
-    
+
     const updatedUser = await prisma.user.update({
         where: { id: user.id },
         data: { language: lang } as any
     });
     ctx.state.user = updatedUser;
     ctx.state.lang = lang;
-    
+
     await ctx.reply(t(lang, 'Settings.langSaved'));
     await sendWelcomeMenu(ctx, updatedUser);
 }
@@ -1665,7 +1618,7 @@ bot.action(/^onboarding_gender:(.+)$/, async (ctx: any) => {
     const user = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
     if (!user) return;
-    
+
     tempLog[user.id] = { ...tempLog[user.id], gender };
     userStates[user.id] = ONBOARDING_STATES.AGE;
     await ctx.editMessageText(`${t(lang, 'Onboarding.askGender')} ${gender === 'male' ? '👨' : '👩'}`);
@@ -1681,7 +1634,7 @@ bot.action(/^onboarding_act:(.+)$/, async (ctx: any) => {
 
     tempLog[user.id] = { ...tempLog[user.id], activity };
     userStates[user.id] = ONBOARDING_STATES.GOAL;
-    
+
     await ctx.editMessageText(t(lang, 'Onboarding.askGoal'), Markup.inlineKeyboard([
         [Markup.button.callback(t(lang, 'Onboarding.goalLose'), 'onboarding_goal:lose_weight')],
         [Markup.button.callback(t(lang, 'Onboarding.goalMaintain'), 'onboarding_goal:maintain')],
@@ -1698,12 +1651,12 @@ bot.action(/^onboarding_goal:(.+)$/, async (ctx: any) => {
 
     tempLog[user.id] = { ...tempLog[user.id], goal };
     userStates[user.id] = '';
-    
+
     await ctx.reply(t(lang, 'Onboarding.calculating'));
-    
+
     const data = tempLog[user.id];
     const kbju = calculateKBJU(data);
-    
+
     try {
         const updatedUser = await prisma.user.update({
             where: { id: user.id },
@@ -1721,29 +1674,29 @@ bot.action(/^onboarding_goal:(.+)$/, async (ctx: any) => {
                 target_carbs: kbju.carbs
             }
         });
-        
+
         ctx.state.user = updatedUser;
-        
+
         await ctx.reply(t(lang, 'Onboarding.results', {
             calories: kbju.calories,
             protein: kbju.protein,
             fat: kbju.fat,
             carbs: kbju.carbs
         }), { parse_mode: 'Markdown' });
-        
+
         await sendWelcomeMenu(ctx, updatedUser);
     } catch (e: any) {
         console.error("Onboarding save error:", e);
         await ctx.reply(t(lang, 'Confirmation.error'));
     }
-    
+
     await ctx.answerCbQuery();
 });
 
 function calculateKBJU(params: any) {
     let bmr = 0;
     const { gender, age, weight, height, activity, goal } = params;
-    
+
     if (gender === 'male') {
         bmr = 10 * weight + 6.25 * height - 5 * age + 5;
     } else {
@@ -1759,7 +1712,7 @@ function calculateKBJU(params: any) {
     };
 
     const tdee = bmr * (activityMultipliers[activity] || 1.2);
-    
+
     const goalAdjustments: Record<string, number> = {
         'lose_weight': -500,
         'maintain': 0,
@@ -1767,7 +1720,7 @@ function calculateKBJU(params: any) {
     };
 
     const targetCalories = tdee + (goalAdjustments[goal] || 0);
-    
+
     const targetProtein = weight * (goal === 'gain_muscle' ? 2.0 : 1.8);
     const targetFat = weight * 0.9;
     const targetCarbs = (targetCalories - (targetProtein * 4) - (targetFat * 9)) / 4;
@@ -1793,161 +1746,161 @@ function calculateKBJU(params: any) {
  * Если доступа нет — отправляет CTA-сообщение и возвращает false.
  */
 async function checkSubscriptionLevel(ctx: any, user: any, requiredPlan: 'standard' | 'pro'): Promise<boolean> {
-  // Всегда читаем свежие данные из БД — иначе кэш ctx.state.user может быть устаревшим
-  let freshUser = user;
-  try {
-    const fromDb = await prisma.user.findUnique({ where: { id: user.id } });
-    if (fromDb) {
-      freshUser = fromDb;
-      ctx.state.user = fromDb; // обновляем кэш
+    // Всегда читаем свежие данные из БД — иначе кэш ctx.state.user может быть устаревшим
+    let freshUser = user;
+    try {
+        const fromDb = await prisma.user.findUnique({ where: { id: user.id } });
+        if (fromDb) {
+            freshUser = fromDb;
+            ctx.state.user = fromDb; // обновляем кэш
+        }
+    } catch (e: any) {
+        console.error("[Sub Check] Failed to refresh user from DB, using cached data", e);
     }
-  } catch (e: any) {
-    console.error("[Sub Check] Failed to refresh user from DB, using cached data", e);
-  }
 
-  console.log("[DEBUG] Check Sub:", { tgId: ctx.from.id, email: freshUser.email, expires: freshUser.subscription_expires_at });
-  const hasActiveSub = freshUser.subscription_expires_at && new Date(freshUser.subscription_expires_at) > new Date();
-  const createdDate = freshUser.created_at ? new Date(freshUser.created_at) : new Date();
-  const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
-  const isTrial = daysSinceCreated <= 3;
+    console.log("[DEBUG] Check Sub:", { tgId: ctx.from.id, email: freshUser.email, expires: freshUser.subscription_expires_at });
+    const hasActiveSub = freshUser.subscription_expires_at && new Date(freshUser.subscription_expires_at) > new Date();
+    const createdDate = freshUser.created_at ? new Date(freshUser.created_at) : new Date();
+    const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
+    const isTrial = daysSinceCreated <= 3;
 
-  // Во время триала — всё разрешено
-  if (isTrial) return true;
+    // Во время триала — всё разрешено
+    if (isTrial) return true;
 
-  // Нет активной подписки
-  if (!hasActiveSub) {
-    const lang = ctx.state?.lang || 'ru';
-    const dashboardUrl = getCabinetWebAppUrl(lang);
+    // Нет активной подписки
+    if (!hasActiveSub) {
+        const lang = ctx.state?.lang || 'ru';
+        const dashboardUrl = getCabinetWebAppUrl(lang);
 
-    const msg = lang === 'en'
-      ? `⏳ Your 3-day free trial has ended.\n\nTo continue using AI features — get a subscription.\n\n🔥 Standard — food photo recognition & product analysis.\n💎 Pro — everything in Standard + AI nutrition coach & group challenges.`
-      : `⏳ Ваш бесплатный пробный период (3 дня) завершён.\n\nЧтобы продолжать пользоваться ИИ-функциями — оформите подписку.\n\n🔥 Standard — распознавание еды и анализ продуктов.\n💎 Pro — всё из Standard + ИИ-советник и командные челленджи.`;
+        const msg = lang === 'en'
+            ? `⏳ Your 3-day free trial has ended.\n\nTo continue using AI features — get a subscription.\n\n🔥 Standard — food photo recognition & product analysis.\n💎 Pro — everything in Standard + AI nutrition coach & group challenges.`
+            : `⏳ Ваш бесплатный пробный период (3 дня) завершён.\n\nЧтобы продолжать пользоваться ИИ-функциями — оформите подписку.\n\n🔥 Standard — распознавание еды и анализ продуктов.\n💎 Pro — всё из Standard + ИИ-советник и командные челленджи.`;
 
-    await ctx.reply(msg, Markup.inlineKeyboard([
-      [Markup.button.callback('⭐️ Оплатить PRO (450 ⭐️)', 'buy_stars_pro')],
-      [Markup.button.callback('⭐️ Оплатить Standard (250 ⭐️)', 'buy_stars_standard')],
-      [Markup.button.webApp(lang === 'en' ? '💳 Pay with Card on Web' : '💳 Оплатить картой на сайте', dashboardUrl)]
-    ]));
-    return false;
-  }
+        await ctx.reply(msg, Markup.inlineKeyboard([
+            [Markup.button.callback('⭐️ Оплатить PRO (450 ⭐️)', 'buy_stars_pro')],
+            [Markup.button.callback('⭐️ Оплатить Standard (250 ⭐️)', 'buy_stars_standard')],
+            [Markup.button.webApp(lang === 'en' ? '💳 Pay with Card on Web' : '💳 Оплатить картой на сайте', dashboardUrl)]
+        ]));
+        return false;
+    }
 
-  // Есть подписка — проверяем уровень
-  const userPlan: string = (freshUser.role === 'PRO' || freshUser.role === 'admin' || freshUser.role === 'employee') ? 'pro' : 'standard';
+    // Есть подписка — проверяем уровень
+    const userPlan: string = (freshUser.role === 'PRO' || freshUser.role === 'admin' || freshUser.role === 'employee') ? 'pro' : 'standard';
 
-  if (requiredPlan === 'pro' && userPlan !== 'pro') {
-    // У пользователя Standard, а нужен Pro
-    const lang = ctx.state?.lang || 'ru';
-    const dashboardUrl = getCabinetWebAppUrl(lang);
+    if (requiredPlan === 'pro' && userPlan !== 'pro') {
+        // У пользователя Standard, а нужен Pro
+        const lang = ctx.state?.lang || 'ru';
+        const dashboardUrl = getCabinetWebAppUrl(lang);
 
-    const msg = lang === 'en'
-      ? `💎 This feature is available on the Pro plan only.\n\nYour current plan: Standard.\n\nUpgrade to Pro to unlock:\n• 🍽️ AI nutrition advisor («What to eat next?»)\n• 🏃 Group challenges & marathons`
-      : `💎 Эта функция доступна только в тарифе Pro.\n\nВаш текущий тариф: Standard.\n\nUpgrade до Pro открывает:\n• 🍽️ ИИ-советник по питанию («Что съесть дальше?»)\n• 🏃 Командные челленджи и марафоны`;
+        const msg = lang === 'en'
+            ? `💎 This feature is available on the Pro plan only.\n\nYour current plan: Standard.\n\nUpgrade to Pro to unlock:\n• 🍽️ AI nutrition advisor («What to eat next?»)\n• 🏃 Group challenges & marathons`
+            : `💎 Эта функция доступна только в тарифе Pro.\n\nВаш текущий тариф: Standard.\n\nUpgrade до Pro открывает:\n• 🍽️ ИИ-советник по питанию («Что съесть дальше?»)\n• 🏃 Командные челленджи и марафоны`;
 
-    await ctx.reply(msg, Markup.inlineKeyboard([
-      [Markup.button.callback('⭐️ Перейти на PRO (450 ⭐️)', 'buy_stars_pro')],
-      [Markup.button.webApp(lang === 'en' ? '💳 Upgrade on Web' : '💳 Оплатить картой на сайте', dashboardUrl)]
-    ]));
-    return false;
-  }
+        await ctx.reply(msg, Markup.inlineKeyboard([
+            [Markup.button.callback('⭐️ Перейти на PRO (450 ⭐️)', 'buy_stars_pro')],
+            [Markup.button.webApp(lang === 'en' ? '💳 Upgrade on Web' : '💳 Оплатить картой на сайте', dashboardUrl)]
+        ]));
+        return false;
+    }
 
-  return true;
+    return true;
 }
 
 // Алиас для обратной совместимости (используется в обработчике фото)
 async function checkSubscription(ctx: any, user: any): Promise<boolean> {
-  return checkSubscriptionLevel(ctx, user, 'standard');
+    return checkSubscriptionLevel(ctx, user, 'standard');
 }
 
 // Вспомогательная функция для тихих проверок доступа к PRO-функциям (для cron)
 function hasProAccessSilent(user: any): boolean {
-  const hasActiveSub = user.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
-  const createdDate = user.created_at ? new Date(user.created_at) : new Date();
-  const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
-  const isTrial = daysSinceCreated <= 3;
-  if (isTrial) return true;
-  if (!hasActiveSub) return false;
-  const userPlan = (user.role === 'PRO' || user.role === 'admin' || user.role === 'employee') ? 'pro' : 'standard';
-  return userPlan === 'pro';
+    const hasActiveSub = user.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
+    const createdDate = user.created_at ? new Date(user.created_at) : new Date();
+    const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
+    const isTrial = daysSinceCreated <= 3;
+    if (isTrial) return true;
+    if (!hasActiveSub) return false;
+    const userPlan = (user.role === 'PRO' || user.role === 'admin' || user.role === 'employee') ? 'pro' : 'standard';
+    return userPlan === 'pro';
 }
 
 // Вспомогательная функция для отображения меню
 async function sendWelcomeMenu(ctx: any, user: any) {
-  const imagePath = path.join(__dirname, '../public/bot_assistant_avatar.png');
+    const imagePath = path.join(__dirname, '../public/bot_assistant_avatar.png');
 
-  let name = 'клиент';
-  try {
-      let profile = null;
-      const authUser = await prisma.users.findFirst({ 
-          where: { email: { equals: user.email, mode: 'insensitive' } } 
-      });
-      if (authUser) {
-          profile = await prisma.profiles.findUnique({ where: { id: authUser.id } });
-      }
+    let name = 'клиент';
+    try {
+        let profile = null;
+        const authUser = await prisma.users.findFirst({
+            where: { email: { equals: user.email, mode: 'insensitive' } }
+        });
+        if (authUser) {
+            profile = await prisma.profiles.findUnique({ where: { id: authUser.id } });
+        }
 
-      if (profile?.full_name) {
-          name = profile.full_name;
-      } else if (user.full_name) {
-          name = user.full_name;
-      }
-  } catch (e: any) {
-      console.log("Profile fetch failed:", e);
-  }
+        if (profile?.full_name) {
+            name = profile.full_name;
+        } else if (user.full_name) {
+            name = user.full_name;
+        }
+    } catch (e: any) {
+        console.log("Profile fetch failed:", e);
+    }
 
-  const lang = ctx.state?.lang || 'ru';
-  const caption = t(lang, 'Menu.caption', { name });
+    const lang = ctx.state?.lang || 'ru';
+    const caption = t(lang, 'Menu.caption', { name });
 
-  const isPro = user.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
-  const createdDate = user.created_at ? new Date(user.created_at) : new Date();
-  const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
-  const isTrial = daysSinceCreated <= 3;
+    const isPro = user.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
+    const createdDate = user.created_at ? new Date(user.created_at) : new Date();
+    const daysSinceCreated = (new Date().getTime() - createdDate.getTime()) / (1000 * 3600 * 24);
+    const isTrial = daysSinceCreated <= 3;
 
-  const dashboardUrl = getCabinetWebAppUrl(lang);
+    const dashboardUrl = getCabinetWebAppUrl(lang);
 
-  const menuButtons: any[][] = [];
+    const menuButtons: any[][] = [];
 
-  if (CONFIG.FEATURE_ASSISTANT_BETA && user.assistant_beta) {
-      menuButtons.push([Markup.button.callback(lang === 'en' ? '💬 Ask Assistant' : '💬 Спросить ассистента', 'menu_ask_assistant')]);
-  }
+    if (CONFIG.FEATURE_ASSISTANT_BETA && user.assistant_beta) {
+        menuButtons.push([Markup.button.callback(lang === 'en' ? '💬 Ask Assistant' : '💬 Спросить ассистента', 'menu_ask_assistant')]);
+    }
 
-  menuButtons.push(
-      [Markup.button.callback(t(lang, 'Menu.nutrition'), 'menu_nutrition')],
-      [Markup.button.callback(t(lang, 'Menu.activity'), 'menu_activity')],
-      [Markup.button.callback(t(lang, 'Menu.sleep'), 'menu_sleep')],
-      [Markup.button.callback(t(lang, 'Menu.water'), 'menu_water')],
-      [Markup.button.callback(t(lang, 'Menu.habits'), 'menu_habits')]
-  );
+    menuButtons.push(
+        [Markup.button.callback(t(lang, 'Menu.nutrition'), 'menu_nutrition')],
+        [Markup.button.callback(t(lang, 'Menu.activity'), 'menu_activity')],
+        [Markup.button.callback(t(lang, 'Menu.sleep'), 'menu_sleep')],
+        [Markup.button.callback(t(lang, 'Menu.water'), 'menu_water')],
+        [Markup.button.callback(t(lang, 'Menu.habits'), 'menu_habits')]
+    );
 
-  if (isPro || isTrial) {
-      menuButtons.push([Markup.button.callback('✨ PRO', 'menu_pro')]);
-  }
+    if (isPro || isTrial) {
+        menuButtons.push([Markup.button.callback('✨ PRO', 'menu_pro')]);
+    }
 
-  menuButtons.push([Markup.button.callback(lang === 'en' ? '⭐️ Get Subscription (Stars)' : '⭐️ Оформить подписку (Stars)', 'menu_buy_stars')]);
-  menuButtons.push([Markup.button.webApp(t(lang, 'Menu.dashboard'), dashboardUrl)]);
-  menuButtons.push([Markup.button.callback(t(lang, 'Menu.settings'), 'menu_settings')]);
+    menuButtons.push([Markup.button.callback(lang === 'en' ? '⭐️ Get Subscription (Stars)' : '⭐️ Оформить подписку (Stars)', 'menu_buy_stars')]);
+    menuButtons.push([Markup.button.webApp(t(lang, 'Menu.dashboard'), dashboardUrl)]);
+    menuButtons.push([Markup.button.callback(t(lang, 'Menu.settings'), 'menu_settings')]);
 
-  try {
-      await ctx.reply(lang === 'en' ? "📋 Main Menu" : "📋 Главное меню", getPersistentKeyboard(lang, !!user?.assistant_beta));
-      if (fs.existsSync(imagePath)) {
-          await ctx.replyWithPhoto({ source: fs.createReadStream(imagePath) }, {
-              caption: caption,
-              parse_mode: 'Markdown',
-              ...Markup.inlineKeyboard(menuButtons)
-          });
-      } else {
-           await ctx.reply(caption, {
-              parse_mode: 'Markdown',
-              ...Markup.inlineKeyboard(menuButtons)
-          });
-      }
-  } catch (err) {
-      console.error("Send Menu error:", err);
-  }
+    try {
+        await ctx.reply(lang === 'en' ? "📋 Main Menu" : "📋 Главное меню", getPersistentKeyboard(lang, !!user?.assistant_beta));
+        if (fs.existsSync(imagePath)) {
+            await ctx.replyWithPhoto({ source: fs.createReadStream(imagePath) }, {
+                caption: caption,
+                parse_mode: 'Markdown',
+                ...Markup.inlineKeyboard(menuButtons)
+            });
+        } else {
+            await ctx.reply(caption, {
+                parse_mode: 'Markdown',
+                ...Markup.inlineKeyboard(menuButtons)
+            });
+        }
+    } catch (err) {
+        console.error("Send Menu error:", err);
+    }
 }
 
 bot.action('menu_pro', async (ctx: any) => {
     ctx.answerCbQuery();
     const lang = ctx.state.lang || 'ru';
-    await ctx.reply(lang === 'en' ? '🌟 PRO Functions' : '🌟 Функции PRO', 
+    await ctx.reply(lang === 'en' ? '🌟 PRO Functions' : '🌟 Функции PRO',
         Markup.inlineKeyboard([
             [Markup.button.callback(lang === 'en' ? '🤖 AI Lifestyle Assistant' : '🤖 AI Ассистент Образа Жизни', 'lifestyle_analyze')],
             [Markup.button.callback(lang === 'en' ? '👥 My Marathon' : '👥 Мой Марафон', 'menu_my_squad')],
@@ -1967,49 +1920,51 @@ bot.action('menu_main', async (ctx: any) => {
  * Сохраняет расширенные данные о питании в базу данных.
  */
 async function saveFoodLog(userId: string, foodData: any, localTodayStr?: string) {
-  const validKeys = [
-    'calories', 'protein', 'carbs', 'fat', 'fiber', 'description',
-    'dish', 'grams', 'sugar_fast', 'trans_fat', 'cholesterol', 'added_sugar', 'omega_3', 'omega_6', 'water',
-    'vitamin_A', 'vitamin_D', 'vitamin_E', 'vitamin_K', 'vitamin_K1', 'vitamin_K2', 'vitamin_B1', 'vitamin_B2', 'vitamin_B3', 'vitamin_B5', 'vitamin_B6', 'vitamin_B7', 'vitamin_B9', 'vitamin_B12', 'vitamin_C',
-    'calcium', 'iron', 'magnesium', 'phosphorus', 'potassium', 'sodium', 'zinc', 'copper', 'manganese', 'selenium', 'iodine'
-  ];
-  const data: any = { id: crypto.randomUUID(), user_id: userId };
-  for (const key of validKeys) {
-    if (foodData[key] !== undefined) {
-      data[key] = foodData[key];
+    const validKeys = [
+        'calories', 'protein', 'carbs', 'fat', 'fiber', 'description',
+        'dish', 'grams', 'sugar_fast', 'trans_fat', 'cholesterol', 'added_sugar', 'omega_3', 'omega_6', 'water',
+        'vitamin_A', 'vitamin_D', 'vitamin_E', 'vitamin_K', 'vitamin_K1', 'vitamin_K2', 'vitamin_B1', 'vitamin_B2', 'vitamin_B3', 'vitamin_B5', 'vitamin_B6', 'vitamin_B7', 'vitamin_B9', 'vitamin_B12', 'vitamin_C',
+        'calcium', 'iron', 'magnesium', 'phosphorus', 'potassium', 'sodium', 'zinc', 'copper', 'manganese', 'selenium', 'iodine'
+    ];
+    const data: any = { id: crypto.randomUUID(), user_id: userId };
+    for (const key of validKeys) {
+        if (foodData[key] !== undefined) {
+            data[key] = foodData[key];
+        }
     }
-  }
-  // Обработка оффсета даты (например, "Вчера")
-  if (foodData.date_offset_days !== undefined && foodData.date_offset_days !== 0 && localTodayStr) {
-      data.created_at = calculateTargetDate(localTodayStr, Number(foodData.date_offset_days));
-  }
+    // Обработка оффсета даты (например, "Вчера")
+    if (foodData.date_offset_days !== undefined && foodData.date_offset_days !== 0 && localTodayStr) {
+        data.created_at = calculateTargetDate(localTodayStr, Number(foodData.date_offset_days));
+    }
 
-  // Сохраняем виды растений для разнообразия микробиома
-  if (Array.isArray(foodData.plants)) {
-      data.plants = foodData.plants.map((p: any) => String(p).toLowerCase().trim()).filter(Boolean);
-  }
+    // Сохраняем виды растений для разнообразия микробиома
+    if (Array.isArray(foodData.plants)) {
+        data.plants = foodData.plants.map((p: any) => String(p).toLowerCase().trim()).filter(Boolean);
+    }
 
-  const log = await prisma.nutritionLog.create({ data });
+    const log = await prisma.nutritionLog.create({ data });
 
-  // Если есть вредная привычка
-  if (foodData.habit_key) {
-      const allowedHabits = ['Alcohol', 'Smoking', 'Алкоголь', 'Курение', 'alcohol', 'smoking'];
-      if (allowedHabits.includes(foodData.habit_key)) {
-          const logDate = data.created_at || new Date();
-          await prisma.habitLog.create({ data: { id: crypto.randomUUID(),
-                  user_id: userId,
-                  habit_key: foodData.habit_key,
-                  completed: true,
-                  created_at: logDate,
-                  date: logDate
-              }
-          });
-      }
-  }
+    // Если есть вредная привычка
+    if (foodData.habit_key) {
+        const allowedHabits = ['Alcohol', 'Smoking', 'Алкоголь', 'Курение', 'alcohol', 'smoking'];
+        if (allowedHabits.includes(foodData.habit_key)) {
+            const logDate = data.created_at || new Date();
+            await prisma.habitLog.create({
+                data: {
+                    id: crypto.randomUUID(),
+                    user_id: userId,
+                    habit_key: foodData.habit_key,
+                    completed: true,
+                    created_at: logDate,
+                    date: logDate
+                }
+            });
+        }
+    }
 
-  // Убрано логирование воды из пищи по просьбе пользователя. Вода логируется только вручную.
+    // Убрано логирование воды из пищи по просьбе пользователя. Вода логируется только вручную.
 
-  return log;
+    return log;
 }
 
 /**
@@ -2022,9 +1977,9 @@ async function sendConfirmationMessage(ctx: any, parsedData: any) {
     const lang = ctx.state.lang || "ru";
     const localToday = getUserLocalDate(user.timezone);
 
-    tempLog[user.id] = { 
-        type: parsedData.type, 
-        data: { ...parsedData.data, description: parsedData.description }, 
+    tempLog[user.id] = {
+        type: parsedData.type,
+        data: { ...parsedData.data, description: parsedData.description },
         description: parsedData.description,
         additional_entries: parsedData.additional_entries || [],
         date_offset_days: parsedData.date_offset_days,
@@ -2048,7 +2003,7 @@ async function sendConfirmationMessage(ctx: any, parsedData: any) {
         if (d.plants && Array.isArray(d.plants) && d.plants.length > 0) {
             const count = d.plants.length;
             const plural = count === 1 ? "" : (count < 5 ? "а" : "ов");
-            plantsInfo = lang === "en" 
+            plantsInfo = lang === "en"
                 ? `\n🌿 Plant diversity (microbiome): ${count} type${count > 1 ? "s" : ""}\n`
                 : `\n🌿 Растений (для микробиома): ${count} вид${plural}\n`;
         }
@@ -2122,8 +2077,8 @@ async function sendConfirmationMessage(ctx: any, parsedData: any) {
     } else if (parsedData.type === "HYDRATION") {
         const d = parsedData.data || {};
         const vol = d.volume_ml || 250;
-        text = lang === "en" 
-            ? `💧 <b>Water</b>: +${vol} ml` 
+        text = lang === "en"
+            ? `💧 <b>Water</b>: +${vol} ml`
             : `💧 <b>Вода</b>: +${vol} мл`;
     }
 
@@ -2192,165 +2147,165 @@ async function sendConfirmationMessage(ctx: any, parsedData: any) {
 // ----------------------------------------------------
 const mediaGroupBuffer = new Map<string, any[]>();
 bot.on('photo', async (ctx: any) => {
-  const user = ctx.state.user;
-  const lang = ctx.state.lang || 'ru';
-  if (!(await checkSubscription(ctx, user))) return;
+    const user = ctx.state.user;
+    const lang = ctx.state.lang || 'ru';
+    if (!(await checkSubscription(ctx, user))) return;
 
-  const mediaGroupId = ctx.message.media_group_id;
-  if (mediaGroupId) {
-    if (!mediaGroupBuffer.has(mediaGroupId)) mediaGroupBuffer.set(mediaGroupId, []);
-    mediaGroupBuffer.get(mediaGroupId)!.push(ctx.message);
-    setTimeout(async () => {
-        if (mediaGroupBuffer.has(mediaGroupId)) {
-            const group = mediaGroupBuffer.get(mediaGroupId)!;
-            mediaGroupBuffer.delete(mediaGroupId);
-            // Обрабатываем все фото в альбоме по очереди
-            for (const msg of group) {
-                // Передаем оригинальный ctx, так как processSinglePhoto сам читает нужный message
-                await processSinglePhoto(ctx, msg);
+    const mediaGroupId = ctx.message.media_group_id;
+    if (mediaGroupId) {
+        if (!mediaGroupBuffer.has(mediaGroupId)) mediaGroupBuffer.set(mediaGroupId, []);
+        mediaGroupBuffer.get(mediaGroupId)!.push(ctx.message);
+        setTimeout(async () => {
+            if (mediaGroupBuffer.has(mediaGroupId)) {
+                const group = mediaGroupBuffer.get(mediaGroupId)!;
+                mediaGroupBuffer.delete(mediaGroupId);
+                // Обрабатываем все фото в альбоме по очереди
+                for (const msg of group) {
+                    // Передаем оригинальный ctx, так как processSinglePhoto сам читает нужный message
+                    await processSinglePhoto(ctx, msg);
+                }
             }
-        }
-    }, 3000);
-  } else {
-    await processSinglePhoto(ctx, ctx.message);
-  }
+        }, 3000);
+    } else {
+        await processSinglePhoto(ctx, ctx.message);
+    }
 });
 
 async function processSinglePhoto(ctx: any, message: any) {
-  const user = ctx.state.user;
-  const photo = message.photo[message.photo.length - 1];
-  const tempPath = path.join('/tmp', `photo_${photo.file_id}.jpg`);
-  const lang = ctx.state.lang || 'ru';
+    const user = ctx.state.user;
+    const photo = message.photo[message.photo.length - 1];
+    const tempPath = path.join('/tmp', `photo_${photo.file_id}.jpg`);
+    const lang = ctx.state.lang || 'ru';
 
-  await ctx.reply(t(lang, 'Processing.photoWait'));
-  try {
-    await downloadTelegramFile(photo.file_id, tempPath);
-    const base64 = await fileToBase64(tempPath);
-    const caption = message.caption || "";
+    await ctx.reply(t(lang, 'Processing.photoWait'));
+    try {
+        await downloadTelegramFile(photo.file_id, tempPath);
+        const base64 = await fileToBase64(tempPath);
+        const caption = message.caption || "";
 
-    if (user && userStates[user.id] === 'WAITING_FOR_PRODUCT_PHOTO') {
-        userStates[user.id] = '';
-        const { startOfDay, endOfDay } = getLocalDayBounds(user.timezone, 0);
-        const logs = await prisma.nutritionLog.findMany({ where: { user_id: user.id, created_at: { gte: startOfDay, lte: endOfDay } } });
-        const currentNutrients = logs.reduce((acc: any, log: any) => {
-            acc.calories += Number(log.calories || 0);
-            acc.protein += Number(log.protein || 0);
-            acc.fat += Number(log.fat || 0);
-            acc.carbs += Number(log.carbs || 0);
-            return acc;
-        }, { calories: 0, protein: 0, fat: 0, carbs: 0 });
+        if (user && userStates[user.id] === 'WAITING_FOR_PRODUCT_PHOTO') {
+            userStates[user.id] = '';
+            const { startOfDay, endOfDay } = getLocalDayBounds(user.timezone, 0);
+            const logs = await prisma.nutritionLog.findMany({ where: { user_id: user.id, created_at: { gte: startOfDay, lte: endOfDay } } });
+            const currentNutrients = logs.reduce((acc: any, log: any) => {
+                acc.calories += Number(log.calories || 0);
+                acc.protein += Number(log.protein || 0);
+                acc.fat += Number(log.fat || 0);
+                acc.carbs += Number(log.carbs || 0);
+                return acc;
+            }, { calories: 0, protein: 0, fat: 0, carbs: 0 });
 
-        const result = await analyzeProductLabelWithAI(base64, currentNutrients, lang);
-        
-        if (result.status === "SUCCESS") {
-            let icon = "✅";
-            if (result.verdict === "LIMIT") icon = "⚠️";
-            if (result.verdict === "AVOID") icon = "❌";
-            
-            let replyText = `${icon} **${result.title}**\n\n${result.reason}`;
-            if (result.hidden_nasties && result.hidden_nasties.length > 0) {
-                replyText += `\n\n🚨 Скрытые угрозы: ${result.hidden_nasties.join(', ')}`;
-            }
-            await ctx.reply(replyText, { parse_mode: 'Markdown' });
-            return; // Успешно обработали как товар
-        }
-        
-        // Если как товар не распознано, пробуем общую логику (скриншот/еда) ниже
-        console.log(`[PhotoDispatch] Label analysis failed for user ${user.id}, falling back to general analysis.`);
-    }
+            const result = await analyzeProductLabelWithAI(base64, currentNutrients, lang);
 
-    // --- SMART DISPATCH: если caption явно про еду — сразу в food-анализ ---
-    const foodKeywords = /еда|блюдо|съел|съела|обед|завтрак|ужин|food|ate|lunch|breakfast|dinner|meal/i;
-    const isObviouslyFood = foodKeywords.test(caption);
+            if (result.status === "SUCCESS") {
+                let icon = "✅";
+                if (result.verdict === "LIMIT") icon = "⚠️";
+                if (result.verdict === "AVOID") icon = "❌";
 
-    let screenshotData: any = { status: 'SUCCESS', type: 'UNKNOWN' };
-
-    if (!isObviouslyFood) {
-        // Пробуем распознать как скриншот здоровья (с защитой от краша)
-        try {
-            screenshotData = await analyzeScreenshotWithAI(
-                base64,
-                getUserLocalDate(ctx.state.user?.timezone),
-                lang,
-                caption
-            );
-        } catch (screenshotErr) {
-            console.warn(`[PhotoDispatch] Screenshot analysis failed, treating as food:`, screenshotErr);
-            screenshotData = { status: 'SUCCESS', type: 'UNKNOWN' };
-        }
-    }
-
-    if (screenshotData.status === "SUCCESS" && screenshotData.type !== "UNKNOWN") {
-        // Это скриншот показателей здоровья (сон, активность, ВСР и т.д.)
-        if (screenshotData.date_missing) {
-            userStates[user.id] = 'WAITING_FOR_SCREENSHOT_DATE';
-            tempLog[user.id] = { base64, screenshotData };
-            await ctx.reply(lang === 'en' ? 
-                "📅 I couldn't clearly see the date on this screenshot. Is this for today, yesterday, or another day? (e.g., 'yesterday', 'august 10')" : 
-                "📅 Я не смог точно определить дату на этом скриншоте. За какой день эти данные? (напишите 'сегодня', 'вчера' или дату)"
-            );
-            return;
-        }
-
-        await sendConfirmationMessage(ctx, {
-            type: screenshotData.type,
-            data: screenshotData.metrics,
-            description: screenshotData.description,
-            date_offset_days: screenshotData.date_offset_days,
-            base64: base64
-        });
-        // После сохранения — ставим состояние для возможных текстовых правок
-        userStates[user.id] = 'WAITING_FOR_CORRECTION';
-        tempLog[user.id] = { ...tempLog[user.id], base64, lastType: screenshotData.type };
-    } else {
-        // Пробуем распознать как еду
-        const foodData = await analyzeFoodWithAI(base64, caption || undefined, getUserLocalDate(ctx.state.user?.timezone), lang);
-        console.log("[STEP1] Recognition result:", JSON.stringify(foodData, null, 2));
-
-        if (foodData.status === "NEEDS_CLARIFICATION") {
-            userStates[user.id] = 'WAITING_FOR_FOOD_CLARIFICATION';
-            tempLog[user.id] = { base64, caption };
-            await ctx.reply(foodData.clarification_question || (lang === 'en' ? "Please clarify." : "Уточните, пожалуйста."));
-        } else if (foodData.status === "SUCCESS") {
-            await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-            const ingredientsData = await Promise.all((foodData.ingredients || []).map(async (item: any) => {
-                let cleanName = item.name || "";
-                if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
-                    cleanName = "этиловый спирт";
+                let replyText = `${icon} **${result.title}**\n\n${result.reason}`;
+                if (result.hidden_nasties && result.hidden_nasties.length > 0) {
+                    replyText += `\n\n🚨 Скрытые угрозы: ${result.hidden_nasties.join(', ')}`;
                 }
-                const dbData = await getIngredientNutrientsWithAI(cleanName);
-                console.log(`[STEP2] DB lookup for "${cleanName}" (${item.grams}g):`, JSON.stringify(dbData));
-                return { grams: item.grams, nutrientsPer100g: dbData };
-            }));
-            const totalNutrients = calculateTotalNutrients(ingredientsData);
-            totalNutrients.dish = foodData.dish;
-              totalNutrients.plants = foodData.plants || [];
-            totalNutrients.description = foodData.description;
-            totalNutrients.date_offset_days = foodData.date_offset_days;
-            totalNutrients.habit_key = foodData.habit_key;
-            totalNutrients.plants = foodData.plants || [];
+                await ctx.reply(replyText, { parse_mode: 'Markdown' });
+                return; // Успешно обработали как товар
+            }
+
+            // Если как товар не распознано, пробуем общую логику (скриншот/еда) ниже
+            console.log(`[PhotoDispatch] Label analysis failed for user ${user.id}, falling back to general analysis.`);
+        }
+
+        // --- SMART DISPATCH: если caption явно про еду — сразу в food-анализ ---
+        const foodKeywords = /еда|блюдо|съел|съела|обед|завтрак|ужин|food|ate|lunch|breakfast|dinner|meal/i;
+        const isObviouslyFood = foodKeywords.test(caption);
+
+        let screenshotData: any = { status: 'SUCCESS', type: 'UNKNOWN' };
+
+        if (!isObviouslyFood) {
+            // Пробуем распознать как скриншот здоровья (с защитой от краша)
+            try {
+                screenshotData = await analyzeScreenshotWithAI(
+                    base64,
+                    getUserLocalDate(ctx.state.user?.timezone),
+                    lang,
+                    caption
+                );
+            } catch (screenshotErr) {
+                console.warn(`[PhotoDispatch] Screenshot analysis failed, treating as food:`, screenshotErr);
+                screenshotData = { status: 'SUCCESS', type: 'UNKNOWN' };
+            }
+        }
+
+        if (screenshotData.status === "SUCCESS" && screenshotData.type !== "UNKNOWN") {
+            // Это скриншот показателей здоровья (сон, активность, ВСР и т.д.)
+            if (screenshotData.date_missing) {
+                userStates[user.id] = 'WAITING_FOR_SCREENSHOT_DATE';
+                tempLog[user.id] = { base64, screenshotData };
+                await ctx.reply(lang === 'en' ?
+                    "📅 I couldn't clearly see the date on this screenshot. Is this for today, yesterday, or another day? (e.g., 'yesterday', 'august 10')" :
+                    "📅 Я не смог точно определить дату на этом скриншоте. За какой день эти данные? (напишите 'сегодня', 'вчера' или дату)"
+                );
+                return;
+            }
 
             await sendConfirmationMessage(ctx, {
-                type: "NUTRITION",
-                data: totalNutrients,
-                description: foodData.description,
-                date_offset_days: foodData.date_offset_days,
-                habit_key: foodData.habit_key,
+                type: screenshotData.type,
+                data: screenshotData.metrics,
+                description: screenshotData.description,
+                date_offset_days: screenshotData.date_offset_days,
                 base64: base64
             });
             // После сохранения — ставим состояние для возможных текстовых правок
             userStates[user.id] = 'WAITING_FOR_CORRECTION';
-            tempLog[user.id] = { ...tempLog[user.id], base64, lastType: 'NUTRITION' };
+            tempLog[user.id] = { ...tempLog[user.id], base64, lastType: screenshotData.type };
         } else {
-            await ctx.reply(t(lang, 'Processing.photoUnknown'));
+            // Пробуем распознать как еду
+            const foodData = await analyzeFoodWithAI(base64, caption || undefined, getUserLocalDate(ctx.state.user?.timezone), lang);
+            console.log("[STEP1] Recognition result:", JSON.stringify(foodData, null, 2));
+
+            if (foodData.status === "NEEDS_CLARIFICATION") {
+                userStates[user.id] = 'WAITING_FOR_FOOD_CLARIFICATION';
+                tempLog[user.id] = { base64, caption };
+                await ctx.reply(foodData.clarification_question || (lang === 'en' ? "Please clarify." : "Уточните, пожалуйста."));
+            } else if (foodData.status === "SUCCESS") {
+                await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                const ingredientsData = await Promise.all((foodData.ingredients || []).map(async (item: any) => {
+                    let cleanName = item.name || "";
+                    if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
+                        cleanName = "этиловый спирт";
+                    }
+                    const dbData = await getIngredientNutrientsWithAI(cleanName);
+                    console.log(`[STEP2] DB lookup for "${cleanName}" (${item.grams}g):`, JSON.stringify(dbData));
+                    return { grams: item.grams, nutrientsPer100g: dbData };
+                }));
+                const totalNutrients = calculateTotalNutrients(ingredientsData);
+                totalNutrients.dish = foodData.dish;
+                totalNutrients.plants = foodData.plants || [];
+                totalNutrients.description = foodData.description;
+                totalNutrients.date_offset_days = foodData.date_offset_days;
+                totalNutrients.habit_key = foodData.habit_key;
+                totalNutrients.plants = foodData.plants || [];
+
+                await sendConfirmationMessage(ctx, {
+                    type: "NUTRITION",
+                    data: totalNutrients,
+                    description: foodData.description,
+                    date_offset_days: foodData.date_offset_days,
+                    habit_key: foodData.habit_key,
+                    base64: base64
+                });
+                // После сохранения — ставим состояние для возможных текстовых правок
+                userStates[user.id] = 'WAITING_FOR_CORRECTION';
+                tempLog[user.id] = { ...tempLog[user.id], base64, lastType: 'NUTRITION' };
+            } else {
+                await ctx.reply(t(lang, 'Processing.photoUnknown'));
+            }
         }
+    } catch (error) {
+        console.error("Photo Error:", error);
+        await ctx.reply(t(lang, 'Processing.photoError'));
+    } finally {
+        if (fs.existsSync(tempPath)) await fs.promises.unlink(tempPath);
     }
-  } catch (error) {
-    console.error("Photo Error:", error);
-    await ctx.reply(t(lang, 'Processing.photoError'));
-  } finally {
-    if (fs.existsSync(tempPath)) await fs.promises.unlink(tempPath);
-  }
 }
 
 
@@ -2358,128 +2313,127 @@ async function processSinglePhoto(ctx: any, message: any) {
 // Обработка ГОЛОСА
 // ----------------------------------------------------
 bot.on('voice', async (ctx: any) => {
-  const voice = ctx.message.voice;
-  const tempPath = path.join('/tmp', `voice_${voice.file_id}.ogg`);
-  const lang = ctx.state.lang || 'ru';
+    const voice = ctx.message.voice;
+    const tempPath = path.join('/tmp', `voice_${voice.file_id}.ogg`);
+    const lang = ctx.state.lang || 'ru';
 
-  await ctx.reply(t(lang, 'Processing.voiceWait'));
-  console.log(`[VOICE] Starting voice process, file_id: ${voice.file_id}`);
+    await ctx.reply(t(lang, 'Processing.voiceWait'));
+    console.log(`[VOICE] Starting voice process, file_id: ${voice.file_id}`);
 
-  try {
-    await downloadTelegramFile(voice.file_id, tempPath);
-    console.log(`[VOICE] File saved to ${tempPath}`);
-    
-    const text = await transcribeVoiceWithAI(tempPath);
-    console.log(`[VOICE] transcribed, len=${text ? text.length : 0}`);
-    await ctx.reply(t(lang, 'Processing.voiceTranscription', { text }));
+    try {
+        await downloadTelegramFile(voice.file_id, tempPath);
+        console.log(`[VOICE] File saved to ${tempPath}`);
 
-    const user = ctx.state.user;
+        const text = await transcribeVoiceWithAI(tempPath);
+        console.log(`[VOICE] transcribed, len=${text ? text.length : 0}`);
+        await ctx.reply(t(lang, 'Processing.voiceTranscription', { text }));
 
-    // UX-003.1: unified routing for voice transcripts (active dialog continues; ambiguous questions are clarified)
-    if (user) {
-        const route = await routeIncomingFreeForm(ctx, user, text, 'voice');
-        if (route === 'HANDLED') return;
-    }
+        const user = ctx.state.user;
 
-    // Если пользователь в режиме правки — перенаправляем текст в LOG_EDIT обработчик
-    if (user && userStates[user.id] === 'LOG_EDIT' && tempLog[user.id]) {
-        console.log(`[VOICE] Redirecting to LOG_EDIT handler`);
-        await ctx.reply(t(lang, 'Processing.editWait'));
-        try {
-            const logData = tempLog[user.id];
-            const previousData = JSON.stringify(logData.data);
-            let parsedData;
+        // Если пользователь в режиме вопроса ИИ-ассистенту
+        if (user && userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
+            return handleAssistantQuestionMessage(ctx, user, text);
+        }
 
-            if (logData.type === "NUTRITION" && logData.base64) {
-                const correctionText = `ПОПРАВКА ОТ ПОЛЬЗОВАТЕЛЯ к предыдущему анализу: "${text}". Предыдущий результат: ${previousData}. Пересчитай с учетом поправки. Если пользователь пишет, что вес или объем неверный, но не называет точную цифру — переоцени вес САМОСТОЯТЕЛЬНО (например, две маленькие голени весят ~150-200г, а не 450г).`;
-                const foodData = await analyzeFoodWithAI(logData.base64, correctionText, getUserLocalDate(ctx.state.user?.timezone), lang);
-                console.log(`[DEBUG] foodData from LOG_EDIT for user ${user.id}:`, JSON.stringify(foodData, null, 2));
-                if (foodData.status === "SUCCESS") {
-                    parsedData = {
-                        status: "SUCCESS",
-                        type: "NUTRITION",
-                        description: foodData.description,
-                        date_offset_days: foodData.date_offset_days,
-                        habit_key: foodData.habit_key,
-                        data: {
-                            dish: foodData.dish,
-                            plants: foodData.plants,
-                            ingredients: foodData.ingredients
-                        }
-                    };
-                } else if (foodData.status === "NEEDS_CLARIFICATION") {
-                    return ctx.reply(foodData.clarification_question || "Не удалось понять правки, уточните пожалуйста.");
-                } else {
-                    parsedData = { status: "ERROR", debug: foodData };
-                }
-            } else {
-                parsedData = await analyzeTextWithAI(`Корректировка показателей. Предыдущее состояние: ${previousData}. Правки пользователя: "${text}". Пересчитай показатели заново и верни JSON. ВЕРНИ ВСЕ ИНГРЕДИЕНТЫ И ИХ ВЕСА (grams) из предыдущего состояния, изменив только то, что просит пользователь! Если пользователь оспаривает вес, но не дает точной цифры, ПЕРЕОЦЕНИ вес адекватно здравому смыслу (например, 2 маленькие голени = 150г)!`, getUserLocalDate(ctx.state.user?.timezone), lang);
-            }
+        // Если пользователь в режиме правки — перенаправляем текст в LOG_EDIT обработчик
+        if (user && userStates[user.id] === 'LOG_EDIT' && tempLog[user.id]) {
+            console.log(`[VOICE] Redirecting to LOG_EDIT handler`);
+            await ctx.reply(t(lang, 'Processing.editWait'));
+            try {
+                const logData = tempLog[user.id];
+                const previousData = JSON.stringify(logData.data);
+                let parsedData;
 
-            if (parsedData.status === "SUCCESS") {
-                userStates[user.id] = '';
-                if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
-                    await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-                    const ingredientsData = [];
-                    for (const item of parsedData.data.ingredients) {
-                        const dbData = await getIngredientNutrientsWithAI(item.name);
-                        ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                if (logData.type === "NUTRITION" && logData.base64) {
+                    const correctionText = `ПОПРАВКА ОТ ПОЛЬЗОВАТЕЛЯ к предыдущему анализу: "${text}". Предыдущий результат: ${previousData}. Пересчитай с учетом поправки. Если пользователь пишет, что вес или объем неверный, но не называет точную цифру — переоцени вес САМОСТОЯТЕЛЬНО (например, две маленькие голени весят ~150-200г, а не 450г).`;
+                    const foodData = await analyzeFoodWithAI(logData.base64, correctionText, getUserLocalDate(ctx.state.user?.timezone), lang);
+                    console.log(`[DEBUG] foodData from LOG_EDIT for user ${user.id}:`, JSON.stringify(foodData, null, 2));
+                    if (foodData.status === "SUCCESS") {
+                        parsedData = {
+                            status: "SUCCESS",
+                            type: "NUTRITION",
+                            description: foodData.description,
+                            date_offset_days: foodData.date_offset_days,
+                            habit_key: foodData.habit_key,
+                            data: {
+                                dish: foodData.dish,
+                                plants: foodData.plants,
+                                ingredients: foodData.ingredients
+                            }
+                        };
+                    } else if (foodData.status === "NEEDS_CLARIFICATION") {
+                        return ctx.reply(foodData.clarification_question || "Не удалось понять правки, уточните пожалуйста.");
+                    } else {
+                        parsedData = { status: "ERROR", debug: foodData };
                     }
-                    const totalNutrients = calculateTotalNutrients(ingredientsData);
-                    totalNutrients.dish = parsedData.data?.dish;
-                    totalNutrients.plants = parsedData.data?.plants || [];
-                    totalNutrients.description = parsedData.description;
-                    totalNutrients.date_offset_days = parsedData.date_offset_days;
-                    totalNutrients.habit_key = parsedData.habit_key;
-                    parsedData.data = totalNutrients;
+                } else {
+                    parsedData = await analyzeTextWithAI(`Корректировка показателей. Предыдущее состояние: ${previousData}. Правки пользователя: "${text}". Пересчитай показатели заново и верни JSON. ВЕРНИ ВСЕ ИНГРЕДИЕНТЫ И ИХ ВЕСА (grams) из предыдущего состояния, изменив только то, что просит пользователь! Если пользователь оспаривает вес, но не дает точной цифры, ПЕРЕОЦЕНИ вес адекватно здравому смыслу (например, 2 маленькие голени = 150г)!`, getUserLocalDate(ctx.state.user?.timezone), lang);
                 }
-                await sendConfirmationMessage(ctx, parsedData);
-            } else {
-                await ctx.reply(t(lang, 'Processing.editUnknown'));
-            }
-        } catch (err) {
-            console.error("Voice Edit Error:", err);
-            await ctx.reply(t(lang, 'Processing.editError'));
-        }
-        return;
-    }
 
-    const parsedData = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
-    console.log(`[VOICE] AI Analysis status: ${parsedData.status}`);
-
-    if (parsedData.status === "SUCCESS") {
-        if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
-            await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-            const ingredientsData = [];
-            for (const item of parsedData.data.ingredients) {
-                let cleanName = item.name || "";
-                if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
-                    cleanName = "этиловый спирт";
+                if (parsedData.status === "SUCCESS") {
+                    userStates[user.id] = '';
+                    if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
+                        await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                        const ingredientsData = [];
+                        for (const item of parsedData.data.ingredients) {
+                            const dbData = await getIngredientNutrientsWithAI(item.name);
+                            ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                        }
+                        const totalNutrients = calculateTotalNutrients(ingredientsData);
+                        totalNutrients.dish = parsedData.data?.dish;
+                        totalNutrients.plants = parsedData.data?.plants || [];
+                        totalNutrients.description = parsedData.description;
+                        totalNutrients.date_offset_days = parsedData.date_offset_days;
+                        totalNutrients.habit_key = parsedData.habit_key;
+                        parsedData.data = totalNutrients;
+                    }
+                    await sendConfirmationMessage(ctx, parsedData);
+                } else {
+                    await ctx.reply(t(lang, 'Processing.editUnknown'));
                 }
-                const dbData = await getIngredientNutrientsWithAI(cleanName);
-                console.log(`[VOICE-STEP2] DB lookup for "${cleanName}" (${item.grams}g):`, JSON.stringify(dbData));
-                ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+            } catch (err) {
+                console.error("Voice Edit Error:", err);
+                await ctx.reply(t(lang, 'Processing.editError'));
             }
-            const totalNutrients = calculateTotalNutrients(ingredientsData);
-            totalNutrients.dish = parsedData.data?.dish;
-                    totalNutrients.plants = parsedData.data?.plants || [];
-            totalNutrients.description = parsedData.description;
-            totalNutrients.date_offset_days = parsedData.date_offset_days;
-            totalNutrients.habit_key = parsedData.habit_key;
-            
-            parsedData.data = totalNutrients;
+            return;
         }
-        await sendConfirmationMessage(ctx, parsedData);
-    } else {
-        await ctx.reply(t(lang, 'Processing.voiceUnknown'));
+
+        const parsedData = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
+        console.log(`[VOICE] AI Analysis status: ${parsedData.status}`);
+
+        if (parsedData.status === "SUCCESS") {
+            if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
+                await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                const ingredientsData = [];
+                for (const item of parsedData.data.ingredients) {
+                    let cleanName = item.name || "";
+                    if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
+                        cleanName = "этиловый спирт";
+                    }
+                    const dbData = await getIngredientNutrientsWithAI(cleanName);
+                    console.log(`[VOICE-STEP2] DB lookup for "${cleanName}" (${item.grams}g):`, JSON.stringify(dbData));
+                    ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                }
+                const totalNutrients = calculateTotalNutrients(ingredientsData);
+                totalNutrients.dish = parsedData.data?.dish;
+                totalNutrients.plants = parsedData.data?.plants || [];
+                totalNutrients.description = parsedData.description;
+                totalNutrients.date_offset_days = parsedData.date_offset_days;
+                totalNutrients.habit_key = parsedData.habit_key;
+
+                parsedData.data = totalNutrients;
+            }
+            await sendConfirmationMessage(ctx, parsedData);
+        } else {
+            await ctx.reply(t(lang, 'Processing.voiceUnknown'));
+        }
+    } catch (error) {
+        console.error("Voice Error:", error);
+        await ctx.reply(t(lang, 'Processing.voiceError'));
+    } finally {
+        if (fs.existsSync(tempPath)) await fs.promises.unlink(tempPath);
+        console.log(`[VOICE] Finished process for ${voice.file_id}`);
     }
-  } catch (error) {
-    console.error("Voice Error:", error);
-    await ctx.reply(t(lang, 'Processing.voiceError'));
-  } finally {
-    if (fs.existsSync(tempPath)) await fs.promises.unlink(tempPath);
-    console.log(`[VOICE] Finished process for ${voice.file_id}`);
-  }
 });
 
 // ----------------------------------------------------
@@ -2489,8 +2443,8 @@ bot.on('voice', async (ctx: any) => {
 // Persistent reply keyboard handlers
 bot.hears(['🍽 Записать еду', '🍽 Log Food'], async (ctx: any) => {
     const lang = ctx.state?.lang || 'ru';
-    return ctx.reply(lang === 'en' 
-        ? "Send a photo of your plate or a voice note of what you ate" 
+    return ctx.reply(lang === 'en'
+        ? "Send a photo of your plate or a voice note of what you ate"
         : "Пришлите фото тарелки или голосовое, что съели");
 });
 
@@ -2561,496 +2515,487 @@ bot.on('text', async (ctx: any) => {
     }
 
     const user = ctx.state.user;
-  const lang = ctx.state.lang || 'ru';
+    const lang = ctx.state.lang || 'ru';
 
-  if (!user) return ctx.reply(t(lang, 'Auth.notLinked'));
+    if (!user) return ctx.reply(t(lang, 'Auth.notLinked'));
 
-  // UX-003.1: unified routing (wizard > active assistant dialog > clarification > diary logger)
-  {
-      const route = await routeIncomingFreeForm(ctx, user, text, 'text');
-      if (route === 'HANDLED') return;
-  }
+    // Если пользователь в режиме вопроса ИИ-ассистенту
+    if (userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
+        return handleAssistantQuestionMessage(ctx, user, text);
+    }
 
-  // Настройка Канала Марафона (через Forward) - Перенесено выше в основной bot.on('message')
+    // Настройка Канала Марафона (через Forward) - Перенесено выше в основной bot.on('message')
 
-  // Выбор Часового Пояса
-  if (userStates[user.id] === 'WAITING_FOR_TIMEZONE') {
-      if (text.length < 2) return ctx.reply('Пожалуйста, напишите название города корректно.');
-      
-      await ctx.reply("⏳ Настраиваем часовой пояс...");
-      const city = text.trim();
-      const tz = await determineTimezoneFromCity(city);
-      
-      userStates[user.id] = ''; // Сброс статуса
-      try {
-           await prisma.user.update({
-               where: { id: user.id },
-               data: { timezone: tz }
-           });
-           if (ctx.state.user) ctx.state.user.timezone = tz;
-           return ctx.reply(`Ваш часовой пояс установлен на: ${tz}`);
-      } catch (e: any) {
-           return ctx.reply(t(lang, 'Settings.tzError'));
-      }
-  }
+    // Выбор Часового Пояса
+    if (userStates[user.id] === 'WAITING_FOR_TIMEZONE') {
+        if (text.length < 2) return ctx.reply('Пожалуйста, напишите название города корректно.');
 
-  // Обработка сообщения в Службу заботы
-  if (userStates[user.id] === 'WAITING_FOR_SUPPORT_MESSAGE') {
-      userStates[user.id] = ''; // Сброс статуса
-      const supportText = ctx.message.text || ctx.message.caption || "<Медиафайл>";
-      const usernameInfo = ctx.message.from.username ? `(@${ctx.message.from.username})` : "";
-      
-      const processingMsg = await ctx.reply(lang === 'en' ? "Let me check..." : "Минутку, думаю...");
-      
-      try {
-          const aiResponse = await generateSupportResponse(supportText, user, lang);
-          
-          if (aiResponse.escalate) {
-              const admins = await prisma.user.findMany({ where: { role: 'admin' } });
-              for (const admin of admins) {
-                  if (!admin.telegram_id) continue;
-                  try {
-                      await bot.telegram.sendMessage(
-                          admin.telegram_id, 
-                          `🚨 <b>Служба заботы (Эскалация)</b>\n\nОт: ${user.full_name || 'Пользователь'} ${usernameInfo}\nID: <code>${user.telegram_id}</code>\n\n<b>Саммари ИИ:</b> ${aiResponse.summary}\n\nСообщение:\n${supportText}`,
-                          { parse_mode: 'HTML' }
-                      );
-                      if (ctx.message.message_id) {
-                          await bot.telegram.forwardMessage(admin.telegram_id, ctx.chat.id, ctx.message.message_id);
-                      }
-                  } catch (e: any) {
-                      console.error(`Failed to send support message to admin ${admin.id}`, e);
-                  }
-              }
-              await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, aiResponse.reply || t(lang, 'Settings.supportSent'));
-          } else {
-              await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, aiResponse.reply, {
-                  reply_markup: {
-                      inline_keyboard: [[{ text: lang === 'en' ? '🙋‍♂️ Call Human' : '🙋‍♂️ Позвать человека', callback_data: `call_human:${ctx.message.message_id}` }]]
-                  }
-              });
-          }
-      } catch (e: any) {
-          console.error("AI Support Error:", e);
-          const admins = await prisma.user.findMany({ where: { role: 'admin' } });
-          for (const admin of admins) {
-              if (!admin.telegram_id) continue;
-              try {
-                  await bot.telegram.sendMessage(
-                      admin.telegram_id, 
-                      `🚨 <b>Служба заботы (Фолбэк)</b>\n\nОт: ${user.full_name || 'Пользователь'} ${usernameInfo}\nID: <code>${user.telegram_id}</code>\n\nСообщение:\n${supportText}`,
-                      { parse_mode: 'HTML' }
-                  );
-              } catch (err) {}
-          }
-          await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, t(lang, 'Settings.supportSent'));
-      }
-      return;
-  }
+        await ctx.reply("⏳ Настраиваем часовой пояс...");
+        const city = text.trim();
+        const tz = await determineTimezoneFromCity(city);
 
-  // Обработка уточнения блюда
-  if (userStates[user.id] === 'WAITING_FOR_FOOD_CLARIFICATION' && tempLog[user.id]) {
-      await ctx.reply(lang === 'en' ? "🔍 Analyzing with your clarification..." : "🔍 Анализирую с учетом вашего уточнения...");
-      try {
-          const { base64, caption } = tempLog[user.id];
-          const combinedCaption = (caption ? caption + "\n" : "") + "Уточнение пользователя: " + text;
-          
-          const foodData = await analyzeFoodWithAI(base64, combinedCaption, getUserLocalDate(ctx.state.user?.timezone), lang);
-          
-          if (foodData.status === "NEEDS_CLARIFICATION") {
-               await ctx.reply(foodData.clarification_question || "Уточните еще раз.");
-               tempLog[user.id].caption = combinedCaption;
-               return;
-          } else if (foodData.status === "SUCCESS") {
-              userStates[user.id] = ''; // Сброс
-              await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-              const ingredientsData = [];
-              for (const item of foodData.ingredients || []) {
-                  const dbData = await getIngredientNutrientsWithAI(item.name);
-                  ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
-              }
-              const totalNutrients = calculateTotalNutrients(ingredientsData);
-              totalNutrients.dish = foodData.dish;
-              totalNutrients.plants = foodData.plants || [];
-              totalNutrients.description = foodData.description;
-              totalNutrients.date_offset_days = foodData.date_offset_days;
-              totalNutrients.habit_key = foodData.habit_key;
-            totalNutrients.plants = foodData.plants || [];
-  
-              await sendConfirmationMessage(ctx, {
-                  type: "NUTRITION",
-                  data: totalNutrients,
-                  description: foodData.description,
-                  date_offset_days: foodData.date_offset_days,
-                  habit_key: foodData.habit_key
-              });
-          } else {
-              userStates[user.id] = '';
-              await ctx.reply(t(lang, 'Processing.photoUnknown'));
-          }
-      } catch (err) {
-          console.error("Clarification Error:", err);
-          userStates[user.id] = '';
-          await ctx.reply(t(lang, 'Processing.textError'));
-      }
-      return;
-  }
-  // Уточнение даты скриншота, если ИИ её не нашел
-  if (userStates[user.id] === 'WAITING_FOR_SCREENSHOT_DATE' && tempLog[user.id]) {
-      userStates[user.id] = ''; // сброс состояния
-      const logData = tempLog[user.id];
-      const lowerText = text.toLowerCase();
-      
-      let newOffset = 0;
-      if (lowerText.includes('вчера') || lowerText.includes('yesterday')) {
-          newOffset = -1;
-      } else if (lowerText.includes('позавчера') || lowerText.includes('day before yesterday')) {
-          newOffset = -2;
-      } else if (lowerText.includes('сегодня') || lowerText.includes('today')) {
-          newOffset = 0;
-      } else {
-          // Пытаемся вытащить offset через ИИ (если пользователь написал "10 августа" и т.п.)
-          try {
-              const aiParsed = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
-              if (aiParsed.date_offset_days !== undefined) {
-                  newOffset = Number(aiParsed.date_offset_days);
-              }
-          } catch (e) {
-              console.error("[Date Parse Error]", e);
-          }
-      }
+        userStates[user.id] = ''; // Сброс статуса
+        try {
+            await prisma.user.update({
+                where: { id: user.id },
+                data: { timezone: tz }
+            });
+            if (ctx.state.user) ctx.state.user.timezone = tz;
+            return ctx.reply(`Ваш часовой пояс установлен на: ${tz}`);
+        } catch (e: any) {
+            return ctx.reply(t(lang, 'Settings.tzError'));
+        }
+    }
 
-      logData.screenshotData.date_offset_days = newOffset;
-      
-      await sendConfirmationMessage(ctx, {
-          type: logData.screenshotData.type,
-          data: logData.screenshotData.metrics,
-          description: logData.screenshotData.description,
-          date_offset_days: logData.screenshotData.date_offset_days,
-          base64: logData.base64
-      });
-      userStates[user.id] = 'WAITING_FOR_CORRECTION';
-      tempLog[user.id] = { ...tempLog[user.id], base64: logData.base64, lastType: logData.screenshotData.type };
-      return;
-  }
+    // Обработка сообщения в Службу заботы
+    if (userStates[user.id] === 'WAITING_FOR_SUPPORT_MESSAGE') {
+        userStates[user.id] = ''; // Сброс статуса
+        const supportText = ctx.message.text || ctx.message.caption || "<Медиафайл>";
+        const usernameInfo = ctx.message.from.username ? `(@${ctx.message.from.username})` : "";
 
-  // Коррекция даты или категории после фото (WAITING_FOR_CORRECTION)
-  if (userStates[user.id] === 'WAITING_FOR_CORRECTION' && tempLog[user.id]) {
-      userStates[user.id] = ''; // сразу сбрасываем чтобы не зависло
-      const logData = tempLog[user.id];
-      const lowerText = text.toLowerCase();
+        const processingMsg = await ctx.reply(lang === 'en' ? "Let me check..." : "Минутку, думаю...");
 
-      // --- Коррекция ДАТЫ (вчера, позавчера, сегодня, конкретная дата) ---
-      const dateMap: Record<string, number> = {
-          'вчера': -1, 'yesterday': -1,
-          'позавчера': -2, 'two days ago': -2,
-          'сегодня': 0, 'today': 0,
-      };
-      let dateOffset: number | null = null;
-      for (const [keyword, offset] of Object.entries(dateMap)) {
-          if (lowerText.includes(keyword)) { dateOffset = offset; break; }
-      }
-      // Поиск конкретной даты в формате DD.MM или DD.MM.YYYY
-      const dateMatch = lowerText.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/);
-      if (dateMatch && dateOffset === null) {
-          const now = new Date();
-          const day = parseInt(dateMatch[1]);
-          const month = parseInt(dateMatch[2]) - 1;
-          const year = dateMatch[3] ? parseInt(dateMatch[3]) : now.getFullYear();
-          const targetDate = new Date(year, month, day);
-          dateOffset = Math.round((targetDate.getTime() - now.getTime()) / (1000 * 3600 * 24));
-      }
+        try {
+            const aiResponse = await generateSupportResponse(supportText, user, lang);
 
-      if (dateOffset !== null) {
-          // Пересохраняем с новой датой
-          if (tempLog[user.id]) {
-              tempLog[user.id].date_offset_days = dateOffset;
-              tempLog[user.id].data = { ...tempLog[user.id].data, date_offset_days: dateOffset };
-          }
-          const confirmMsg = lang === 'en'
-              ? `✅ Got it! Date corrected. Please confirm the save again.`
-              : `✅ Понял! Дата исправлена. Пожалуйста, подтвердите сохранение ещё раз.`;
-          return ctx.reply(confirmMsg, Markup.inlineKeyboard([
-              [Markup.button.callback(t(lang, 'Confirmation.btnSave'), 'save_log_confirm')],
-              [Markup.button.callback(t(lang, 'Confirmation.btnEdit'), 'edit_log_prompt')]
-          ]));
-      }
+            if (aiResponse.escalate) {
+                const admins = await prisma.user.findMany({ where: { role: 'admin' } });
+                for (const admin of admins) {
+                    if (!admin.telegram_id) continue;
+                    try {
+                        await bot.telegram.sendMessage(
+                            admin.telegram_id,
+                            `🚨 <b>Служба заботы (Эскалация)</b>\n\nОт: ${user.full_name || 'Пользователь'} ${usernameInfo}\nID: <code>${user.telegram_id}</code>\n\n<b>Саммари ИИ:</b> ${aiResponse.summary}\n\nСообщение:\n${supportText}`,
+                            { parse_mode: 'HTML' }
+                        );
+                        if (ctx.message.message_id) {
+                            await bot.telegram.forwardMessage(admin.telegram_id, ctx.chat.id, ctx.message.message_id);
+                        }
+                    } catch (e: any) {
+                        console.error(`Failed to send support message to admin ${admin.id}`, e);
+                    }
+                }
+                await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, aiResponse.reply || t(lang, 'Settings.supportSent'));
+            } else {
+                await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, aiResponse.reply, {
+                    reply_markup: {
+                        inline_keyboard: [[{ text: lang === 'en' ? '🙋‍♂️ Call Human' : '🙋‍♂️ Позвать человека', callback_data: `call_human:${ctx.message.message_id}` }]]
+                    }
+                });
+            }
+        } catch (e: any) {
+            console.error("AI Support Error:", e);
+            const admins = await prisma.user.findMany({ where: { role: 'admin' } });
+            for (const admin of admins) {
+                if (!admin.telegram_id) continue;
+                try {
+                    await bot.telegram.sendMessage(
+                        admin.telegram_id,
+                        `🚨 <b>Служба заботы (Фолбэк)</b>\n\nОт: ${user.full_name || 'Пользователь'} ${usernameInfo}\nID: <code>${user.telegram_id}</code>\n\nСообщение:\n${supportText}`,
+                        { parse_mode: 'HTML' }
+                    );
+                } catch (err) { }
+            }
+            await bot.telegram.editMessageText(ctx.chat.id, processingMsg.message_id, undefined, t(lang, 'Settings.supportSent'));
+        }
+        return;
+    }
 
-      // --- Коррекция КАТЕГОРИИ (это ВСР, это сон, это шаги, это еда) ---
-      const categoryKeywords: Record<string, string> = {
-          'врс': 'HRV', 'всрр': 'HRV', 'вср': 'HRV', 'hrv': 'HRV', 'пульс': 'HRV',
-          'сон': 'SLEEP', 'sleep': 'SLEEP',
-          'шаги': 'ACTIVITY', 'активность': 'ACTIVITY', 'steps': 'ACTIVITY', 'activity': 'ACTIVITY',
-          'еда': 'NUTRITION', 'блюдо': 'NUTRITION', 'съел': 'NUTRITION', 'food': 'NUTRITION', 'meal': 'NUTRITION',
-      };
-      let newType: string | null = null;
-      for (const [keyword, type] of Object.entries(categoryKeywords)) {
-          if (lowerText.includes(keyword)) { newType = type; break; }
-      }
+    // Обработка уточнения блюда
+    if (userStates[user.id] === 'WAITING_FOR_FOOD_CLARIFICATION' && tempLog[user.id]) {
+        await ctx.reply(lang === 'en' ? "🔍 Analyzing with your clarification..." : "🔍 Анализирую с учетом вашего уточнения...");
+        try {
+            const { base64, caption } = tempLog[user.id];
+            const combinedCaption = (caption ? caption + "\n" : "") + "Уточнение пользователя: " + text;
 
-      if (newType && logData.base64) {
-          // Перераспознаём фото с указанием нужной категории
-          await ctx.reply(lang === 'en' ? '🔄 Re-analyzing...' : '🔄 Перераспознаю...');
-          try {
-              const hintCaption = `User says this is: ${newType}. ${text}`;
-              if (newType === 'NUTRITION') {
-                  const foodData = await analyzeFoodWithAI(logData.base64, hintCaption, getUserLocalDate(user.timezone), lang);
-                  if (foodData.status === 'SUCCESS') {
-                      await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-                      const ingredientsData = await Promise.all((foodData.ingredients || []).map(async (item: any) => {
-                          const dbData = await getIngredientNutrientsWithAI(item.name);
-                          return { grams: item.grams, nutrientsPer100g: dbData };
-                      }));
-                      const totalNutrients = calculateTotalNutrients(ingredientsData);
-                      totalNutrients.dish = foodData.dish;
-              totalNutrients.plants = foodData.plants || [];
-                      totalNutrients.description = foodData.description;
-                      await sendConfirmationMessage(ctx, { type: 'NUTRITION', data: totalNutrients, description: foodData.description, base64: logData.base64 });
-                  } else {
-                      await ctx.reply(lang === 'en' ? "Couldn't recognize food. Try a clearer photo." : "Не удалось распознать блюдо. Попробуйте более чёткое фото.");
-                  }
-              } else {
-                  const screenshotData = await analyzeScreenshotWithAI(logData.base64, getUserLocalDate(user.timezone), lang, hintCaption);
-                  if (screenshotData.type !== 'UNKNOWN') {
-                      await sendConfirmationMessage(ctx, { type: screenshotData.type, data: screenshotData.metrics, description: screenshotData.description, date_offset_days: screenshotData.date_offset_days, base64: logData.base64 });
-                  } else {
-                      await ctx.reply(lang === 'en' ? "Couldn't re-classify. Please describe manually." : "Не смог переклассифицировать. Опишите вручную.");
-                  }
-              }
-          } catch (e) {
-              console.error('[CORRECTION] Error re-analyzing photo:', e);
-              await ctx.reply(lang === 'en' ? "Error. Please try again." : "Ошибка. Попробуйте ещё раз.");
-          }
-          return;
-      }
+            const foodData = await analyzeFoodWithAI(base64, combinedCaption, getUserLocalDate(ctx.state.user?.timezone), lang);
 
-      // Если ничего не распознали как коррекцию — обрабатываем как обычный текст
-      userStates[user.id] = ''; // дать обработчику текста ниже обработать
-  }
+            if (foodData.status === "NEEDS_CLARIFICATION") {
+                await ctx.reply(foodData.clarification_question || "Уточните еще раз.");
+                tempLog[user.id].caption = combinedCaption;
+                return;
+            } else if (foodData.status === "SUCCESS") {
+                userStates[user.id] = ''; // Сброс
+                await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                const ingredientsData = [];
+                for (const item of foodData.ingredients || []) {
+                    const dbData = await getIngredientNutrientsWithAI(item.name);
+                    ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                }
+                const totalNutrients = calculateTotalNutrients(ingredientsData);
+                totalNutrients.dish = foodData.dish;
+                totalNutrients.plants = foodData.plants || [];
+                totalNutrients.description = foodData.description;
+                totalNutrients.date_offset_days = foodData.date_offset_days;
+                totalNutrients.habit_key = foodData.habit_key;
+                totalNutrients.plants = foodData.plants || [];
 
-  // Обработка правок (LOG_EDIT)
-  if (userStates[user.id] === 'LOG_EDIT' && tempLog[user.id]) {
-      await ctx.reply(t(lang, 'Processing.editWait'));
-      try {
-          const logData = tempLog[user.id];
-          const previousData = JSON.stringify(logData.data);
-          let parsedData;
+                await sendConfirmationMessage(ctx, {
+                    type: "NUTRITION",
+                    data: totalNutrients,
+                    description: foodData.description,
+                    date_offset_days: foodData.date_offset_days,
+                    habit_key: foodData.habit_key
+                });
+            } else {
+                userStates[user.id] = '';
+                await ctx.reply(t(lang, 'Processing.photoUnknown'));
+            }
+        } catch (err) {
+            console.error("Clarification Error:", err);
+            userStates[user.id] = '';
+            await ctx.reply(t(lang, 'Processing.textError'));
+        }
+        return;
+    }
+    // Уточнение даты скриншота, если ИИ её не нашел
+    if (userStates[user.id] === 'WAITING_FOR_SCREENSHOT_DATE' && tempLog[user.id]) {
+        userStates[user.id] = ''; // сброс состояния
+        const logData = tempLog[user.id];
+        const lowerText = text.toLowerCase();
 
-          if (logData.type === "NUTRITION" && logData.base64) {
-              const correctionText = `ПОПРАВКА ОТ ПОЛЬЗОВАТЕЛЯ к предыдущему анализу: "${text}". Предыдущий результат: ${previousData}. Пересчитай с учетом поправки. Если пользователь пишет, что вес или объем неверный, но не называет точную цифру — переоцени вес САМОСТОЯТЕЛЬНО (например, две маленькие голени весят ~150-200г, а не 450г).`;
-              const foodData = await analyzeFoodWithAI(logData.base64, correctionText, getUserLocalDate(ctx.state.user?.timezone), lang);
-              console.log(`[DEBUG] foodData from LOG_EDIT for user ${user.id}:`, JSON.stringify(foodData, null, 2));
-              if (foodData.status === "SUCCESS") {
-                  parsedData = {
-                      status: "SUCCESS",
-                      type: "NUTRITION",
-                      description: foodData.description,
-                      date_offset_days: foodData.date_offset_days,
-                      habit_key: foodData.habit_key,
-                      data: {
-                          dish: foodData.dish,
+        let newOffset = 0;
+        if (lowerText.includes('вчера') || lowerText.includes('yesterday')) {
+            newOffset = -1;
+        } else if (lowerText.includes('позавчера') || lowerText.includes('day before yesterday')) {
+            newOffset = -2;
+        } else if (lowerText.includes('сегодня') || lowerText.includes('today')) {
+            newOffset = 0;
+        } else {
+            // Пытаемся вытащить offset через ИИ (если пользователь написал "10 августа" и т.п.)
+            try {
+                const aiParsed = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
+                if (aiParsed.date_offset_days !== undefined) {
+                    newOffset = Number(aiParsed.date_offset_days);
+                }
+            } catch (e) {
+                console.error("[Date Parse Error]", e);
+            }
+        }
+
+        logData.screenshotData.date_offset_days = newOffset;
+
+        await sendConfirmationMessage(ctx, {
+            type: logData.screenshotData.type,
+            data: logData.screenshotData.metrics,
+            description: logData.screenshotData.description,
+            date_offset_days: logData.screenshotData.date_offset_days,
+            base64: logData.base64
+        });
+        userStates[user.id] = 'WAITING_FOR_CORRECTION';
+        tempLog[user.id] = { ...tempLog[user.id], base64: logData.base64, lastType: logData.screenshotData.type };
+        return;
+    }
+
+    // Коррекция даты или категории после фото (WAITING_FOR_CORRECTION)
+    if (userStates[user.id] === 'WAITING_FOR_CORRECTION' && tempLog[user.id]) {
+        userStates[user.id] = ''; // сразу сбрасываем чтобы не зависло
+        const logData = tempLog[user.id];
+        const lowerText = text.toLowerCase();
+
+        // --- Коррекция ДАТЫ (вчера, позавчера, сегодня, конкретная дата) ---
+        const dateMap: Record<string, number> = {
+            'вчера': -1, 'yesterday': -1,
+            'позавчера': -2, 'two days ago': -2,
+            'сегодня': 0, 'today': 0,
+        };
+        let dateOffset: number | null = null;
+        for (const [keyword, offset] of Object.entries(dateMap)) {
+            if (lowerText.includes(keyword)) { dateOffset = offset; break; }
+        }
+        // Поиск конкретной даты в формате DD.MM или DD.MM.YYYY
+        const dateMatch = lowerText.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/);
+        if (dateMatch && dateOffset === null) {
+            const now = new Date();
+            const day = parseInt(dateMatch[1]);
+            const month = parseInt(dateMatch[2]) - 1;
+            const year = dateMatch[3] ? parseInt(dateMatch[3]) : now.getFullYear();
+            const targetDate = new Date(year, month, day);
+            dateOffset = Math.round((targetDate.getTime() - now.getTime()) / (1000 * 3600 * 24));
+        }
+
+        if (dateOffset !== null) {
+            // Пересохраняем с новой датой
+            if (tempLog[user.id]) {
+                tempLog[user.id].date_offset_days = dateOffset;
+                tempLog[user.id].data = { ...tempLog[user.id].data, date_offset_days: dateOffset };
+            }
+            const confirmMsg = lang === 'en'
+                ? `✅ Got it! Date corrected. Please confirm the save again.`
+                : `✅ Понял! Дата исправлена. Пожалуйста, подтвердите сохранение ещё раз.`;
+            return ctx.reply(confirmMsg, Markup.inlineKeyboard([
+                [Markup.button.callback(t(lang, 'Confirmation.btnSave'), 'save_log_confirm')],
+                [Markup.button.callback(t(lang, 'Confirmation.btnEdit'), 'edit_log_prompt')]
+            ]));
+        }
+
+        // --- Коррекция КАТЕГОРИИ (это ВСР, это сон, это шаги, это еда) ---
+        const categoryKeywords: Record<string, string> = {
+            'врс': 'HRV', 'всрр': 'HRV', 'вср': 'HRV', 'hrv': 'HRV', 'пульс': 'HRV',
+            'сон': 'SLEEP', 'sleep': 'SLEEP',
+            'шаги': 'ACTIVITY', 'активность': 'ACTIVITY', 'steps': 'ACTIVITY', 'activity': 'ACTIVITY',
+            'еда': 'NUTRITION', 'блюдо': 'NUTRITION', 'съел': 'NUTRITION', 'food': 'NUTRITION', 'meal': 'NUTRITION',
+        };
+        let newType: string | null = null;
+        for (const [keyword, type] of Object.entries(categoryKeywords)) {
+            if (lowerText.includes(keyword)) { newType = type; break; }
+        }
+
+        if (newType && logData.base64) {
+            // Перераспознаём фото с указанием нужной категории
+            await ctx.reply(lang === 'en' ? '🔄 Re-analyzing...' : '🔄 Перераспознаю...');
+            try {
+                const hintCaption = `User says this is: ${newType}. ${text}`;
+                if (newType === 'NUTRITION') {
+                    const foodData = await analyzeFoodWithAI(logData.base64, hintCaption, getUserLocalDate(user.timezone), lang);
+                    if (foodData.status === 'SUCCESS') {
+                        await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                        const ingredientsData = await Promise.all((foodData.ingredients || []).map(async (item: any) => {
+                            const dbData = await getIngredientNutrientsWithAI(item.name);
+                            return { grams: item.grams, nutrientsPer100g: dbData };
+                        }));
+                        const totalNutrients = calculateTotalNutrients(ingredientsData);
+                        totalNutrients.dish = foodData.dish;
+                        totalNutrients.plants = foodData.plants || [];
+                        totalNutrients.description = foodData.description;
+                        await sendConfirmationMessage(ctx, { type: 'NUTRITION', data: totalNutrients, description: foodData.description, base64: logData.base64 });
+                    } else {
+                        await ctx.reply(lang === 'en' ? "Couldn't recognize food. Try a clearer photo." : "Не удалось распознать блюдо. Попробуйте более чёткое фото.");
+                    }
+                } else {
+                    const screenshotData = await analyzeScreenshotWithAI(logData.base64, getUserLocalDate(user.timezone), lang, hintCaption);
+                    if (screenshotData.type !== 'UNKNOWN') {
+                        await sendConfirmationMessage(ctx, { type: screenshotData.type, data: screenshotData.metrics, description: screenshotData.description, date_offset_days: screenshotData.date_offset_days, base64: logData.base64 });
+                    } else {
+                        await ctx.reply(lang === 'en' ? "Couldn't re-classify. Please describe manually." : "Не смог переклассифицировать. Опишите вручную.");
+                    }
+                }
+            } catch (e) {
+                console.error('[CORRECTION] Error re-analyzing photo:', e);
+                await ctx.reply(lang === 'en' ? "Error. Please try again." : "Ошибка. Попробуйте ещё раз.");
+            }
+            return;
+        }
+
+        // Если ничего не распознали как коррекцию — обрабатываем как обычный текст
+        userStates[user.id] = ''; // дать обработчику текста ниже обработать
+    }
+
+    // Обработка правок (LOG_EDIT)
+    if (userStates[user.id] === 'LOG_EDIT' && tempLog[user.id]) {
+        await ctx.reply(t(lang, 'Processing.editWait'));
+        try {
+            const logData = tempLog[user.id];
+            const previousData = JSON.stringify(logData.data);
+            let parsedData;
+
+            if (logData.type === "NUTRITION" && logData.base64) {
+                const correctionText = `ПОПРАВКА ОТ ПОЛЬЗОВАТЕЛЯ к предыдущему анализу: "${text}". Предыдущий результат: ${previousData}. Пересчитай с учетом поправки. Если пользователь пишет, что вес или объем неверный, но не называет точную цифру — переоцени вес САМОСТОЯТЕЛЬНО (например, две маленькие голени весят ~150-200г, а не 450г).`;
+                const foodData = await analyzeFoodWithAI(logData.base64, correctionText, getUserLocalDate(ctx.state.user?.timezone), lang);
+                console.log(`[DEBUG] foodData from LOG_EDIT for user ${user.id}:`, JSON.stringify(foodData, null, 2));
+                if (foodData.status === "SUCCESS") {
+                    parsedData = {
+                        status: "SUCCESS",
+                        type: "NUTRITION",
+                        description: foodData.description,
+                        date_offset_days: foodData.date_offset_days,
+                        habit_key: foodData.habit_key,
+                        data: {
+                            dish: foodData.dish,
                             plants: foodData.plants,
-                          ingredients: foodData.ingredients
-                      }
-                  };
-              } else if (foodData.status === "NEEDS_CLARIFICATION") {
-                  return ctx.reply(foodData.clarification_question || "Не удалось понять правки, уточните пожалуйста.");
-              } else {
-                  parsedData = { status: "ERROR", debug: foodData };
-              }
-          } else {
-              parsedData = await analyzeTextWithAI(`Корректировка показателей. Предыдущее состояние: ${previousData}. Правки пользователя: "${text}". Пересчитай показатели заново и верни JSON. ВЕРНИ ВСЕ ИНГРЕДИЕНТЫ И ИХ ВЕСА (grams) из предыдущего состояния, изменив только то, что просит пользователь! Если пользователь оспаривает вес, но не дает точной цифры, ПЕРЕОЦЕНИ вес адекватно здравому смыслу (например, 2 маленькие голени = 150г)!`, getUserLocalDate(ctx.state.user?.timezone), lang);
-          }
+                            ingredients: foodData.ingredients
+                        }
+                    };
+                } else if (foodData.status === "NEEDS_CLARIFICATION") {
+                    return ctx.reply(foodData.clarification_question || "Не удалось понять правки, уточните пожалуйста.");
+                } else {
+                    parsedData = { status: "ERROR", debug: foodData };
+                }
+            } else {
+                parsedData = await analyzeTextWithAI(`Корректировка показателей. Предыдущее состояние: ${previousData}. Правки пользователя: "${text}". Пересчитай показатели заново и верни JSON. ВЕРНИ ВСЕ ИНГРЕДИЕНТЫ И ИХ ВЕСА (grams) из предыдущего состояния, изменив только то, что просит пользователь! Если пользователь оспаривает вес, но не дает точной цифры, ПЕРЕОЦЕНИ вес адекватно здравому смыслу (например, 2 маленькие голени = 150г)!`, getUserLocalDate(ctx.state.user?.timezone), lang);
+            }
 
-          if (parsedData.status === "SUCCESS") {
-              userStates[user.id] = ''; // Сброс статуса
-              if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
-                  await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-                  const ingredientsData = [];
-                  for (const item of parsedData.data.ingredients) {
-                      const dbData = await getIngredientNutrientsWithAI(item.name);
-                      ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
-                  }
-                  const totalNutrients = calculateTotalNutrients(ingredientsData);
-                  totalNutrients.dish = parsedData.data?.dish;
+            if (parsedData.status === "SUCCESS") {
+                userStates[user.id] = ''; // Сброс статуса
+                if (parsedData.type === "NUTRITION" && parsedData.data?.ingredients?.length) {
+                    await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                    const ingredientsData = [];
+                    for (const item of parsedData.data.ingredients) {
+                        const dbData = await getIngredientNutrientsWithAI(item.name);
+                        ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                    }
+                    const totalNutrients = calculateTotalNutrients(ingredientsData);
+                    totalNutrients.dish = parsedData.data?.dish;
                     totalNutrients.plants = parsedData.data?.plants || [];
-                  totalNutrients.description = parsedData.description;
-                  totalNutrients.date_offset_days = parsedData.date_offset_days;
-                  totalNutrients.habit_key = parsedData.habit_key;
-                  parsedData.data = totalNutrients;
-              }
-              await sendConfirmationMessage(ctx, parsedData);
-          } else {
-              await ctx.reply(t(lang, 'Processing.editUnknown'));
-          }
-      } catch (err) {
-          await ctx.reply(t(lang, 'Processing.editError'));
-      }
-      return;
-  }
+                    totalNutrients.description = parsedData.description;
+                    totalNutrients.date_offset_days = parsedData.date_offset_days;
+                    totalNutrients.habit_key = parsedData.habit_key;
+                    parsedData.data = totalNutrients;
+                }
+                await sendConfirmationMessage(ctx, parsedData);
+            } else {
+                await ctx.reply(t(lang, 'Processing.editUnknown'));
+            }
+        } catch (err) {
+            await ctx.reply(t(lang, 'Processing.editError'));
+        }
+        return;
+    }
 
-  // --- ONBOARDING HANDLERS ---
-  if (userStates[user.id]?.startsWith('ONBOARDING_')) {
-      const state = userStates[user.id];
-      if (state === ONBOARDING_STATES.NAME) {
-          if (text.length < 2) return ctx.reply(t(lang, 'Onboarding.invalidName'));
-          tempLog[user.id] = { ...tempLog[user.id], name: text };
-          userStates[user.id] = ONBOARDING_STATES.GENDER;
-          return ctx.reply(t(lang, 'Onboarding.askGender'), Markup.inlineKeyboard([
-              [Markup.button.callback(t(lang, 'Onboarding.genderMale'), 'onboarding_gender:male')],
-              [Markup.button.callback(t(lang, 'Onboarding.genderFemale'), 'onboarding_gender:female')]
-          ]));
-      }
+    // --- ONBOARDING HANDLERS ---
+    if (userStates[user.id]?.startsWith('ONBOARDING_')) {
+        const state = userStates[user.id];
+        if (state === ONBOARDING_STATES.NAME) {
+            if (text.length < 2) return ctx.reply(t(lang, 'Onboarding.invalidName'));
+            tempLog[user.id] = { ...tempLog[user.id], name: text };
+            userStates[user.id] = ONBOARDING_STATES.GENDER;
+            return ctx.reply(t(lang, 'Onboarding.askGender'), Markup.inlineKeyboard([
+                [Markup.button.callback(t(lang, 'Onboarding.genderMale'), 'onboarding_gender:male')],
+                [Markup.button.callback(t(lang, 'Onboarding.genderFemale'), 'onboarding_gender:female')]
+            ]));
+        }
 
-      const num = parseFloat(text.replace(',', '.'));
-      if (state === ONBOARDING_STATES.AGE) {
-          if (isNaN(num) || num < 1 || num > 120) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
-          tempLog[user.id].age = Math.round(num);
-          userStates[user.id] = ONBOARDING_STATES.WEIGHT;
-          return ctx.reply(t(lang, 'Onboarding.askWeight'));
-      }
-      if (state === ONBOARDING_STATES.WEIGHT) {
-          if (isNaN(num) || num < 20 || num > 300) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
-          tempLog[user.id].weight = num;
-          userStates[user.id] = ONBOARDING_STATES.HEIGHT;
-          return ctx.reply(t(lang, 'Onboarding.askHeight'));
-      }
-      if (state === ONBOARDING_STATES.HEIGHT) {
-          if (isNaN(num) || num < 50 || num > 250) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
-          tempLog[user.id].height = num;
-          userStates[user.id] = ONBOARDING_STATES.ACTIVITY;
-          return ctx.reply(t(lang, 'Onboarding.askActivity'), Markup.inlineKeyboard([
-              [Markup.button.callback(t(lang, 'Onboarding.actSedentary'), 'onboarding_act:sedentary')],
-              [Markup.button.callback(t(lang, 'Onboarding.actLight'), 'onboarding_act:light')],
-              [Markup.button.callback(t(lang, 'Onboarding.actModerate'), 'onboarding_act:moderate')],
-              [Markup.button.callback(t(lang, 'Onboarding.actActive'), 'onboarding_act:active')],
-              [Markup.button.callback(t(lang, 'Onboarding.actVeryActive'), 'onboarding_act:very_active')]
-          ]));
-      }
-      
-      if (state === ONBOARDING_STATES.CITY) {
-          if (text.length < 2) return ctx.reply('Пожалуйста, напишите название города корректно.');
-          
-          await ctx.reply("⏳ Настраиваем часовой пояс...");
-          const city = text.trim();
-          const tz = await determineTimezoneFromCity(city);
-          
-          tempLog[user.id] = { ...tempLog[user.id], city, timezone: tz };
-          userStates[user.id] = '';
-          
-          await ctx.reply(t(lang, 'Onboarding.calculating'));
-          
-          const data = tempLog[user.id];
-          const kbju = calculateKBJU(data);
-          
-          try {
-              const updatedUser = await prisma.user.update({
-                  where: { id: user.id },
-                  data: {
-                      full_name: data.name,
-                      gender: data.gender,
-                      age: data.age,
-                      weight: data.weight,
-                      height: data.height,
-                      activity_level: data.activity,
-                      goal: data.goal,
-                      timezone: data.timezone,
-                      target_calories: kbju.calories,
-                      target_protein: kbju.protein,
-                      target_fat: kbju.fat,
-                      target_carbs: kbju.carbs
-                  }
-              });
-              
-              // Return updated user 
-              ctx.state.user = updatedUser;
+        const num = parseFloat(text.replace(',', '.'));
+        if (state === ONBOARDING_STATES.AGE) {
+            if (isNaN(num) || num < 1 || num > 120) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
+            tempLog[user.id].age = Math.round(num);
+            userStates[user.id] = ONBOARDING_STATES.WEIGHT;
+            return ctx.reply(t(lang, 'Onboarding.askWeight'));
+        }
+        if (state === ONBOARDING_STATES.WEIGHT) {
+            if (isNaN(num) || num < 20 || num > 300) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
+            tempLog[user.id].weight = num;
+            userStates[user.id] = ONBOARDING_STATES.HEIGHT;
+            return ctx.reply(t(lang, 'Onboarding.askHeight'));
+        }
+        if (state === ONBOARDING_STATES.HEIGHT) {
+            if (isNaN(num) || num < 50 || num > 250) return ctx.reply(t(lang, 'Onboarding.invalidNumber'));
+            tempLog[user.id].height = num;
+            userStates[user.id] = ONBOARDING_STATES.ACTIVITY;
+            return ctx.reply(t(lang, 'Onboarding.askActivity'), Markup.inlineKeyboard([
+                [Markup.button.callback(t(lang, 'Onboarding.actSedentary'), 'onboarding_act:sedentary')],
+                [Markup.button.callback(t(lang, 'Onboarding.actLight'), 'onboarding_act:light')],
+                [Markup.button.callback(t(lang, 'Onboarding.actModerate'), 'onboarding_act:moderate')],
+                [Markup.button.callback(t(lang, 'Onboarding.actActive'), 'onboarding_act:active')],
+                [Markup.button.callback(t(lang, 'Onboarding.actVeryActive'), 'onboarding_act:very_active')]
+            ]));
+        }
 
-              const welcomeText = `${t(lang, 'Onboarding.success_1')}\n\n` +
-                  `${t(lang, 'Onboarding.success_cal')} ${Math.round(kbju.calories)} ${t(lang, 'Onboarding.success_kcal')}\n` +
-                  `${t(lang, 'Onboarding.success_p')} ${Math.round(kbju.protein)} ${t(lang, 'Onboarding.success_g')}\n` +
-                  `${t(lang, 'Onboarding.success_f')} ${Math.round(kbju.fat)} ${t(lang, 'Onboarding.success_g')}\n` +
-                  `${t(lang, 'Onboarding.success_c')} ${Math.round(kbju.carbs)} ${t(lang, 'Onboarding.success_g')}\n\n` +
-                  `Ваш часовой пояс установлен на: ${data.timezone}\n\n` +
-                  `${t(lang, 'Onboarding.success_2')}`;
+        if (state === ONBOARDING_STATES.CITY) {
+            if (text.length < 2) return ctx.reply('Пожалуйста, напишите название города корректно.');
 
-              await ctx.reply(welcomeText);
-              await sendWelcomeMenu(ctx, updatedUser);
-          } catch (e: any) {
-              console.error("Onboarding Save Error:", e);
-              await ctx.reply(t(lang, 'Confirmation.error'));
-          }
-      }
-      return;
-  }
+            await ctx.reply("⏳ Настраиваем часовой пояс...");
+            const city = text.trim();
+            const tz = await determineTimezoneFromCity(city);
 
-  // Обычный анализ
-  return processTextAsLog(ctx, user, text, lang);
+            tempLog[user.id] = { ...tempLog[user.id], city, timezone: tz };
+            userStates[user.id] = '';
+
+            await ctx.reply(t(lang, 'Onboarding.calculating'));
+
+            const data = tempLog[user.id];
+            const kbju = calculateKBJU(data);
+
+            try {
+                const updatedUser = await prisma.user.update({
+                    where: { id: user.id },
+                    data: {
+                        full_name: data.name,
+                        gender: data.gender,
+                        age: data.age,
+                        weight: data.weight,
+                        height: data.height,
+                        activity_level: data.activity,
+                        goal: data.goal,
+                        timezone: data.timezone,
+                        target_calories: kbju.calories,
+                        target_protein: kbju.protein,
+                        target_fat: kbju.fat,
+                        target_carbs: kbju.carbs
+                    }
+                });
+
+                // Return updated user 
+                ctx.state.user = updatedUser;
+
+                const welcomeText = `${t(lang, 'Onboarding.success_1')}\n\n` +
+                    `${t(lang, 'Onboarding.success_cal')} ${Math.round(kbju.calories)} ${t(lang, 'Onboarding.success_kcal')}\n` +
+                    `${t(lang, 'Onboarding.success_p')} ${Math.round(kbju.protein)} ${t(lang, 'Onboarding.success_g')}\n` +
+                    `${t(lang, 'Onboarding.success_f')} ${Math.round(kbju.fat)} ${t(lang, 'Onboarding.success_g')}\n` +
+                    `${t(lang, 'Onboarding.success_c')} ${Math.round(kbju.carbs)} ${t(lang, 'Onboarding.success_g')}\n\n` +
+                    `Ваш часовой пояс установлен на: ${data.timezone}\n\n` +
+                    `${t(lang, 'Onboarding.success_2')}`;
+
+                await ctx.reply(welcomeText);
+                await sendWelcomeMenu(ctx, updatedUser);
+            } catch (e: any) {
+                console.error("Onboarding Save Error:", e);
+                await ctx.reply(t(lang, 'Confirmation.error'));
+            }
+        }
+        return;
+    }
+
+    // Обычный анализ
+    await ctx.reply(t(lang, 'Processing.textWait'));
+    try {
+        const parsedData = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
+        if (parsedData.status === "SUCCESS") {
+            // Вода из свободного текста ("выпил литр воды") -> сразу даем тот же итог, что и кнопки
+            if (parsedData.type === "HYDRATION" && (!parsedData.additional_entries || parsedData.additional_entries.length === 0)) {
+                const volumeMl = Number(parsedData.data?.volume_ml || 250);
+                const summary = await logWaterAndGetSummary(user, volumeMl, lang);
+                return ctx.reply(summary);
+            }
+
+            if (parsedData.type === "NUTRITION") {
+                await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
+                const ingredientsData = [];
+                for (const item of parsedData.data?.ingredients || []) {
+                    let cleanName = item.name || "";
+                    if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
+                        cleanName = "этиловый спирт";
+                    }
+                    const dbData = await getIngredientNutrientsWithAI(cleanName);
+                    ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                }
+                const totalNutrients = calculateTotalNutrients(ingredientsData);
+                totalNutrients.dish = parsedData.data?.dish;
+                totalNutrients.plants = parsedData.data?.plants || [];
+                totalNutrients.description = parsedData.description;
+                totalNutrients.date_offset_days = parsedData.date_offset_days;
+                totalNutrients.habit_key = parsedData.habit_key;
+
+                parsedData.data = totalNutrients; // replace the data with calculated nutrients
+            }
+
+            // Если в additional_entries есть NUTRITION (например при фразе "пробежал 5 км и съел банан")
+            if (parsedData.additional_entries && Array.isArray(parsedData.additional_entries)) {
+                for (const entry of parsedData.additional_entries) {
+                    if (entry.type === "NUTRITION" && entry.data?.ingredients?.length) {
+                        const ingredientsData = [];
+                        for (const item of entry.data.ingredients) {
+                            const dbData = await getIngredientNutrientsWithAI(item.name || "");
+                            ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
+                        }
+                        const totalNutrients = calculateTotalNutrients(ingredientsData);
+                        totalNutrients.dish = entry.data.dish || entry.description;
+                        totalNutrients.plants = entry.data.plants || [];
+                        totalNutrients.description = entry.description;
+                        entry.data = totalNutrients;
+                    }
+                }
+            }
+
+            await sendConfirmationMessage(ctx, parsedData);
+        } else {
+            await ctx.reply(t(lang, 'Processing.textUnknown'));
+        }
+    } catch (err) {
+        console.error("Text Error:", err);
+        await ctx.reply(t(lang, 'Processing.textError'));
+    }
 });
-
-/**
- * Free-text diary logging (food / water / metrics). Extracted from the text handler so that the
- * "Log to diary" clarification button can reuse exactly the same pipeline.
- */
-async function processTextAsLog(ctx: any, user: any, text: string, lang: string) {
-  await ctx.reply(t(lang, 'Processing.textWait'));
-  try {
-      const parsedData = await analyzeTextWithAI(text, getUserLocalDate(ctx.state.user?.timezone), lang);
-      if (parsedData.status === "SUCCESS") {
-          // Вода из свободного текста ("выпил литр воды") -> сразу даем тот же итог, что и кнопки
-          if (parsedData.type === "HYDRATION" && (!parsedData.additional_entries || parsedData.additional_entries.length === 0)) {
-              const volumeMl = Number(parsedData.data?.volume_ml || 250);
-              const summary = await logWaterAndGetSummary(user, volumeMl, lang);
-              return ctx.reply(summary);
-          }
-
-          if (parsedData.type === "NUTRITION") {
-              await ctx.reply(lang === 'en' ? "🔍 Calculating exact nutrients..." : "🔍 Ищу точные данные в базе...");
-              const ingredientsData = [];
-              for (const item of parsedData.data?.ingredients || []) {
-                  let cleanName = item.name || "";
-                  if (/белый спирт|white spirit|уайт-спирит/i.test(cleanName)) {
-                      cleanName = "этиловый спирт";
-                  }
-                  const dbData = await getIngredientNutrientsWithAI(cleanName);
-                  ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
-              }
-              const totalNutrients = calculateTotalNutrients(ingredientsData);
-              totalNutrients.dish = parsedData.data?.dish;
-                    totalNutrients.plants = parsedData.data?.plants || [];
-              totalNutrients.description = parsedData.description;
-              totalNutrients.date_offset_days = parsedData.date_offset_days;
-              totalNutrients.habit_key = parsedData.habit_key;
-              
-              parsedData.data = totalNutrients; // replace the data with calculated nutrients
-          }
-
-          // Если в additional_entries есть NUTRITION (например при фразе "пробежал 5 км и съел банан")
-          if (parsedData.additional_entries && Array.isArray(parsedData.additional_entries)) {
-              for (const entry of parsedData.additional_entries) {
-                  if (entry.type === "NUTRITION" && entry.data?.ingredients?.length) {
-                      const ingredientsData = [];
-                      for (const item of entry.data.ingredients) {
-                          const dbData = await getIngredientNutrientsWithAI(item.name || "");
-                          ingredientsData.push({ grams: item.grams, nutrientsPer100g: dbData });
-                      }
-                      const totalNutrients = calculateTotalNutrients(ingredientsData);
-                      totalNutrients.dish = entry.data.dish || entry.description;
-                      totalNutrients.plants = entry.data.plants || [];
-                      totalNutrients.description = entry.description;
-                      entry.data = totalNutrients;
-                  }
-              }
-          }
-
-          await sendConfirmationMessage(ctx, parsedData);
-      } else {
-          await ctx.reply(t(lang, 'Processing.textUnknown'));
-      }
-  } catch (err) {
-      console.error("Text Error:", err);
-      await ctx.reply(t(lang, 'Processing.textError'));
-  }
-}
 
 // ----------------------------------------------------
 // Обработка Callback Кнопок для Сохранения/Правки Питания
@@ -3060,27 +3005,27 @@ bot.action('save_log_confirm', async (ctx: any) => {
     ctx.answerCbQuery();
     const user = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
-    
+
     if (!user) {
         console.error("[SAVE_LOG] No user in ctx.state");
         return ctx.reply(t(lang, 'Confirmation.error'));
     }
-    
+
     if (!tempLog[user.id]) {
         console.error(`[SAVE_LOG] No tempLog for user ${user.id}. Bot may have restarted. Keys in tempLog: ${Object.keys(tempLog).join(',')}`);
-        return ctx.reply(lang === 'en' 
-            ? "❌ The data was lost (bot restarted). Please send your message again." 
+        return ctx.reply(lang === 'en'
+            ? "❌ The data was lost (bot restarted). Please send your message again."
             : "❌ Данные потерялись (бот перезапустился). Пожалуйста, отправьте сообщение заново.");
     }
 
     const cached = tempLog[user.id];
     console.log(`[SAVE_LOG] Saving type=${cached.type} for user ${user.id}, data keys: ${Object.keys(cached.data || {}).join(',')}`);
-    
+
     try {
         let date = new Date();
         if (cached.date_offset_days && cached.localToday) {
             date = calculateTargetDate(cached.localToday, Number(cached.date_offset_days));
-        }        if (cached.type === "NUTRITION") {
+        } if (cached.type === "NUTRITION") {
             await saveFoodLog(user.id, cached.data, cached.localToday);
             // Check if this was the user's first meal logged
             try {
@@ -3121,9 +3066,9 @@ bot.action('save_log_confirm', async (ctx: any) => {
             }
         } else if (cached.type === "SLEEP") {
             const startOfDay = new Date(date);
-            startOfDay.setHours(0,0,0,0);
+            startOfDay.setHours(0, 0, 0, 0);
             const endOfDay = new Date(date);
-            endOfDay.setHours(23,59,59,999);
+            endOfDay.setHours(23, 59, 59, 999);
 
             const existing = await prisma.sleepLog.findFirst({
                 where: { user_id: user.id, created_at: { gte: startOfDay, lte: endOfDay } }
@@ -3148,9 +3093,9 @@ bot.action('save_log_confirm', async (ctx: any) => {
             }
         } else if (cached.type === "ACTIVITY") {
             const startOfDay = new Date(date);
-            startOfDay.setHours(0,0,0,0);
+            startOfDay.setHours(0, 0, 0, 0);
             const endOfDay = new Date(date);
-            endOfDay.setHours(23,59,59,999);
+            endOfDay.setHours(23, 59, 59, 999);
 
             const existing = await prisma.activityLog.findFirst({
                 where: { user_id: user.id, created_at: { gte: startOfDay, lte: endOfDay } }
@@ -3174,7 +3119,9 @@ bot.action('save_log_confirm', async (ctx: any) => {
             const habitKey = cached.data.habit_key || 'Привычка';
             const allowedHabits = ['Alcohol', 'Smoking', 'Алкоголь', 'Курение', 'alcohol', 'smoking'];
             if (allowedHabits.includes(habitKey)) {
-                await prisma.habitLog.create({ data: { id: crypto.randomUUID(),
+                await prisma.habitLog.create({
+                    data: {
+                        id: crypto.randomUUID(),
                         user_id: user.id,
                         habit_key: habitKey,
                         completed: true,
@@ -3285,7 +3232,7 @@ bot.action('edit_log_prompt', async (ctx: any) => {
     const user = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
     if (!user) return;
-    
+
     userStates[user.id] = 'LOG_EDIT';
     await ctx.reply(t(lang, 'Confirmation.editPrompt'));
 });
@@ -3302,14 +3249,14 @@ bot.action('edit_log_prompt', async (ctx: any) => {
 async function ensureTelegramAssistantEnabled(ctx: any, user: any): Promise<boolean> {
     const lang = ctx.state?.lang || 'ru';
     if (!isTelegramAssistantEnabled()) {
-        if (user?.id) { userStates[user.id] = ''; await assistantSessions.exit(user.id).catch(() => {}); }
+        if (user?.id) userStates[user.id] = '';
         await ctx.reply(lang === 'en'
             ? 'The AI Assistant is temporarily disabled for maintenance. Food, water, sleep, and activity logging continue to work normally.'
             : 'ИИ-ассистент временно отключён для технического обслуживания. Запись питания, воды, сна и активности работает в обычном режиме.');
         return false;
     }
     if (!user || !user.assistant_beta) {
-        if (user?.id) { userStates[user.id] = ''; await assistantSessions.exit(user.id).catch(() => {}); }
+        if (user?.id) userStates[user.id] = '';
         await ctx.reply(lang === 'en'
             ? 'The AI Assistant is currently in private beta testing.'
             : 'ИИ-ассистент сейчас находится на этапе закрытого бета-тестирования 💛');
@@ -3404,6 +3351,7 @@ async function enterAssistantQuestionMode(ctx: any, user: any) {
     const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
     userStates[user.id] = ''; // entering the dialog leaves any short-lived legacy wizard
     pendingClarifications.clear(user.id);
+    clearDialogSafetyContext(user.id);
     await assistantSessions.enter(user.id);
     logAssistantAnalyticsEvent({ event: "assistant_session_started", userId: user.id, source: "telegram_bot", meta: { channel: "telegram", lang } });
     return ctx.reply(DIALOG_TEXTS[lang].prompt, {
@@ -3412,55 +3360,58 @@ async function enterAssistantQuestionMode(ctx: any, user: any) {
     });
 }
 
-type FreeFormResult = 'HANDLED' | 'CONTINUE';
-
-/**
- * UX-003.1 unified routing for free-form text / voice transcripts.
- * wizard > active assistant dialog > clarification of ambiguous questions > diary logger (legacy).
- * Server-side beta access + kill switch are enforced here and again inside the assistant handler.
- */
-async function routeIncomingFreeForm(ctx: any, user: any, text: string, source: 'text' | 'voice'): Promise<FreeFormResult> {
-    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
-    const legacyState = userStates[user.id];
-    const assistantAvailable = isTelegramAssistantEnabled() && !!user.assistant_beta
-        && !!user.adult_confirmed_at && !!user.health_consent_given_at;
-
-    let dialogActive = false;
-    try {
-        dialogActive = !!(await assistantSessions.getActive(user.id));
-    } catch (e: any) {
-        console.warn('[DIALOG] session store read failed, falling back to idle:', e?.message);
-    }
-    if (dialogActive && (!assistantAvailable || legacyState)) {
-        // kill switch / beta revoked / a wizard started: leave the dialog
-        await assistantSessions.exit(user.id).catch(() => {});
-        dialogActive = false;
+    if (assistantQuestionTimeout[user.id]) {
+        clearTimeout(assistantQuestionTimeout[user.id]);
     }
 
-    const route = routeFreeFormMessage({ legacyState, dialogActive, assistantAvailable, text });
-    if (route === 'ASSISTANT') {
-        await handleAssistantQuestionMessage(ctx, user, text);
-        return 'HANDLED';
+    assistantQuestionTimeout[user.id] = setTimeout(async () => {
+        if (userStates[user.id] === 'WAITING_FOR_ASSISTANT_QUESTION') {
+            userStates[user.id] = '';
+            try {
+                await bot.telegram.sendMessage(user.telegram_id.toString(), ASSISTANT_SCREENS.ASK_MODE.timeoutNotice);
+            } catch (err: any) {
+                console.error('[Assistant Timeout notice error]:', err.message);
+            }
+        }
+    }, 10 * 60 * 1000);
+
+    return ctx.reply(ASSISTANT_SCREENS.ASK_MODE.prompt, { parse_mode: 'Markdown' });
+}
+
+// UX-003 A04: Bounded in-memory recent user turns per active 15m dialog for multi-turn clinical safetyGate context
+const dialogSafetyTurns = new Map<string, { turns: string[]; expiresAt: number }>();
+const DIALOG_SAFETY_TTL_MS = 15 * 60 * 1000;
+function getDialogSafetyContext(userId: string): string {
+    const entry = dialogSafetyTurns.get(userId);
+    if (!entry || entry.expiresAt <= Date.now()) {
+        dialogSafetyTurns.delete(userId);
+        return '';
     }
-    if (route === 'CLARIFY') {
-        const nonce = crypto.randomBytes(6).toString('hex');
-        pendingClarifications.create(user.id, text, source, nonce);
-        const d = DIALOG_TEXTS[lang];
-        await ctx.reply(d.clarifyText, Markup.inlineKeyboard([
-            [Markup.button.callback(d.clarifyAsk, `ast_clar_ask:${nonce}`)],
-            [Markup.button.callback(d.clarifyLog, `ast_clar_log:${nonce}`)],
-        ]));
-        return 'HANDLED';
+    return entry.turns.join('\n');
+}
+function recordDialogSafetyTurn(userId: string, text: string): void {
+    const now = Date.now();
+    const existing = dialogSafetyTurns.get(userId);
+    const turns = existing && existing.expiresAt > now ? [...existing.turns] : [];
+    const trimmed = (text || '').trim().slice(0, 500);
+    if (trimmed) {
+        turns.push(trimmed);
+        if (turns.length > 5) turns.shift();
     }
-    return 'CONTINUE';
+    dialogSafetyTurns.set(userId, { turns, expiresAt: now + DIALOG_SAFETY_TTL_MS });
+}
+function clearDialogSafetyContext(userId: string): void {
+    dialogSafetyTurns.delete(userId);
 }
 
 async function handleAssistantQuestionMessage(ctx: any, user: any, queryText: string) {
-    // Messages of one user are processed strictly one after another (no cross-routing, no lost questions).
-    return userQueue.run(user.id, () => handleAssistantQuestionMessageInner(ctx, user, queryText));
-}
+    if (assistantQuestionTimeout[user.id]) {
+        clearTimeout(assistantQuestionTimeout[user.id]);
+        delete assistantQuestionTimeout[user.id];
+    }
+    // One message = one question. Immediately reset to normal logging mode
+    userStates[user.id] = '';
 
-async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryText: string) {
     // Server-side kill-switch & beta check (DEV-002A.1)
     if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
 
@@ -3471,6 +3422,7 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
     try {
         let rec = await assistantSessions.touch(user.id);
         if (!rec) {
+            clearDialogSafetyContext(user.id);
             await assistantSessions.enter(user.id);
             rec = await assistantSessions.touch(user.id);
         }
@@ -3478,6 +3430,8 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
     } catch (e: any) {
         console.warn('[DIALOG] session touch failed:', e?.message);
     }
+    const conversationContext = getDialogSafetyContext(user.id);
+    recordDialogSafetyTurn(user.id, queryText);
     logAssistantAnalyticsEvent({
         event: turnNumber > 1 ? 'assistant_followup' : 'assistant_question_submitted',
         userId: user.id,
@@ -3491,6 +3445,7 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
             userId: user.id,
             mode: 'ask',
             userQuery: queryText,
+            conversationContext,
             lang: (lang === 'en' ? 'en' : 'ru')
         });
 
@@ -3502,37 +3457,17 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
             }
         }
 
-        const showSources = canShowScientificSources({
-            isFallback: result.isFallback,
-            redFlagCategory: result.redFlagCategory,
-            usedCardIds: result.usedCardIds,
-            messageId: result.messageId,
-        });
+        const buttons: any[][] = [];
+        buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.askMore, 'ast_ask_more')]);
 
-        const buttonSpecs = buildAnswerActionRows({
-            messageId: result.messageId,
-            lang: dlg,
-            showSources,
-            sourcesLabel: SOURCES_BUTTON_LABEL[dlg],
-            exitLabel: DIALOG_TEXTS[dlg].exit,
-        });
-        const buttons = buttonSpecs.map((row) => row.map((b) => Markup.button.callback(b.text, b.callback_data)));
+        // Never attach sources button when assistant fell back / refused (DEV-002A.1 / U1 fix)
+        if (!result.isFallback && result.usedCardIds && result.usedCardIds.length > 0 && result.messageId) {
+            buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.details, `ast_details_${result.messageId}`)]);
+        }
 
-        logAssistantAnalyticsEvent({
-            event: 'assistant_answer_delivered',
-            userId: user.id,
-            source: 'telegram_bot',
-            meta: {
-                channel: 'telegram',
-                lang: dlg,
-                turn_number: turnNumber,
-                outcome: result.redFlagCategory ? 'safety_stop' : (result.isFallback ? 'fallback' : 'success'),
-                dimension: result.redFlagCategory ? 'safety' : (result.isFallback ? 'refusal' : 'usefulness'),
-                is_fallback: !!result.isFallback,
-                safety_blocked: !!result.redFlagCategory,
-                card_count: result.usedCardIds?.length || 0,
-            },
-        });
+        if (result.messageId) {
+            buttons.push([Markup.button.callback(ASSISTANT_SCREENS.ASK_MODE.buttons.feedbackInaccurate, `ast_feedback_${result.messageId}`)]);
+        }
 
         const safeReplyText = result.message.length > 4000
             ? `${result.message.slice(0, 3997)}...`
@@ -3555,8 +3490,6 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
                 throw mdErr;
             }
         }
-        // renew TTL from the moment the answer was delivered
-        await assistantSessions.touch(user.id).catch(() => {});
     } catch (e: any) {
         console.error('[handleAssistantQuestionMessage] error:', e);
         const errType = e?.name || e?.constructor?.name || (e?.message ? e.message.split('\n')[0] : 'UnknownError');
@@ -3568,40 +3501,10 @@ async function handleAssistantQuestionMessageInner(ctx: any, user: any, queryTex
         await ctx.reply(lang === 'en'
             ? 'An error occurred while preparing your answer. Please try again in a few moments.'
             : 'Произошла ошибка при подготовке ответа. Пожалуйста, попробуйте ещё раз через минуту.');
+    } finally {
+        userStates[user.id] = '';
     }
 }
-
-bot.action('ast_exit', async (ctx: any) => {
-    const user = ctx.state?.user;
-    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
-    if (!user) return ctx.answerCbQuery().catch(() => {});
-    pendingClarifications.clear(user.id);
-    const was = await assistantSessions.exit(user.id).catch(() => null);
-    if (!was) {
-        // stale / repeated tap: idempotent, no duplicate message
-        return ctx.answerCbQuery(lang === 'en' ? 'Already in diary mode' : 'Вы уже в режиме дневника').catch(() => {});
-    }
-    await ctx.answerCbQuery().catch(() => {});
-    logAssistantAnalyticsEvent({ event: "assistant_session_ended", userId: user.id, source: "telegram_bot", meta: { channel: "telegram", lang, end_reason: "explicit_exit", turn_number: was.turns } });
-    return ctx.reply(DIALOG_TEXTS[lang].exitNotice);
-});
-
-bot.action(/^ast_clar_(ask|log):([a-f0-9]+)$/, async (ctx: any) => {
-    await ctx.answerCbQuery().catch(() => {});
-    const user = ctx.state?.user;
-    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
-    if (!user) return;
-    const kind = ctx.match[1] as 'ask' | 'log';
-    const pending = pendingClarifications.consume(user.id, ctx.match[2]);
-    await ctx.editMessageReplyMarkup(undefined).catch(() => {}); // buttons are one-shot
-    if (!pending) return ctx.reply(DIALOG_TEXTS[lang].clarifyStale);
-    if (kind === 'ask') {
-        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
-        await assistantSessions.enter(user.id);
-        return handleAssistantQuestionMessage(ctx, user, pending.text);
-    }
-    return processTextAsLog(ctx, user, pending.text, lang);
-});
 
 bot.action('menu_ask_assistant', async (ctx: any) => {
     await ctx.answerCbQuery();
@@ -3740,22 +3643,22 @@ bot.action(/^ast_set_time_(\d{2}:\d{2})$/, async (ctx: any) => {
 
 bot.action('ast_ask_more', async (ctx: any) => {
     try {
-        await ctx.answerCbQuery().catch(() => {});
+        await ctx.answerCbQuery().catch(() => { });
         const user = ctx.state.user;
         if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
-        await enterAssistantQuestionMode(ctx, user);
+        enterAssistantQuestionMode(ctx, user);
     } catch (err: any) {
         console.error('[ast_ask_more error]:', err);
         const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
         try {
             await bot.telegram.sendMessage('175269194', `[ASSISTANT ERROR] ast_ask_more: ${errType}`);
-        } catch (adminErr: any) {}
+        } catch (adminErr: any) { }
     }
 });
 
 bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
     try {
-        await ctx.answerCbQuery().catch(() => {});
+        await ctx.answerCbQuery().catch(() => { });
         const user = ctx.state?.user;
         if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
         const messageId = ctx.match[1];
@@ -3769,145 +3672,42 @@ bot.action(/^ast_details_(.+)$/, async (ctx: any) => {
 
         const cards = await prisma.knowledgeCard.findMany({
             where: { id: { in: msg.used_card_ids } },
-            select: { id: true, source_title: true, source_url: true, source_year: true, contraindications: true, related_content: true, evidence_level: true }
+            select: { id: true, source_title: true, source_url: true, related_content: true, evidence_level: true }
         });
 
-        const lang: 'ru' | 'en' = (ctx.state?.lang === 'en' ? 'en' : 'ru');
-        const text = renderScientificSourcesHtml({ directCards: cards, lang });
+        const lang = (ctx.state?.lang === 'en' ? 'en' : 'ru');
+        const text = renderCardDetailsHtml(cards, lang);
         const safeText = text.length > 4000 ? `${text.slice(0, 3997)}...` : text;
-        logAssistantAnalyticsEvent({
-            event: 'assistant_sources_opened',
-            userId: user.id,
-            source: 'telegram_bot',
-            meta: { channel: 'telegram', lang, card_count: cards.length },
-        });
-        return ctx.reply(safeText, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+        return ctx.reply(safeText, { parse_mode: 'HTML', disable_web_page_preview: true });
     } catch (err: any) {
         console.error('[ast_details error]:', err);
         const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
         try {
             await bot.telegram.sendMessage('175269194', `[ASSISTANT ERROR] ast_details: ${errType}`);
-        } catch (adminErr: any) {}
+        } catch (adminErr: any) { }
         await ctx.reply('Не удалось загрузить подробности по источникам.');
     }
 });
 
-// UX-003.3: Two-button feedback (👍 Helpful / 👎 Not helpful) + 5-reason picker separating scientific accuracy
-async function handleStructuredFeedback(ctx: any, rating: 'helpful' | 'not_helpful', messageId: string, reason?: string) {
-    const user = ctx.state?.user;
-    const lang: 'ru' | 'en' = ctx.state?.lang === 'en' ? 'en' : 'ru';
-    const ft = FEEDBACK_TEXTS[lang];
-    if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
-
-    const msg = await prisma.assistantMessage.findUnique({ where: { id: messageId } });
-    if (!canAccessAssistantMessage(msg, user)) {
-        await ctx.answerCbQuery(ft.forbidden).catch(() => {});
-        return;
-    }
-
-    const validReason = reason && isValidNegativeReason(reason) ? reason : undefined;
-    const encoded = encodeFeedback(rating, validReason);
-    const isDup = isFeedbackDuplicate(msg?.feedback, encoded);
-    const wasAlreadyRated = Boolean(msg?.feedback);
-
-    if (isDup) {
-        await ctx.answerCbQuery(ft.alreadySaved).catch(() => {});
-        return;
-    }
-
-    await prisma.assistantMessage.updateMany({
-        where: { id: messageId, user_id: user.id },
-        data: { feedback: encoded },
-    });
-
-    const parsed = parseFeedback(encoded)!;
-    logAssistantAnalyticsEvent({
-        event: 'assistant_feedback',
-        userId: user.id,
-        source: 'telegram_bot',
-        meta: {
-            channel: 'telegram',
-            lang,
-            rating: parsed.rating,
-            reason_category: parsed.reason || undefined,
-            dimension: parsed.dimension,
-            is_scientific_flag: parsed.isScientificFlag,
-        },
-    });
-
-    // Update inline keyboard on original answer message when tapped directly on 👍 / 👎
-    if (!validReason) {
-        const showSources = Boolean(msg?.used_card_ids && msg.used_card_ids.length > 0);
-        const rows = buildAnswerActionRows({
-            messageId,
-            lang,
-            showSources,
-            sourcesLabel: SOURCES_BUTTON_LABEL[lang],
-            exitLabel: DIALOG_TEXTS[lang].exit,
-            currentFeedback: encoded,
-        });
-        await ctx.editMessageReplyMarkup(
-            Markup.inlineKeyboard(rows.map((r) => r.map((b) => Markup.button.callback(b.text, b.callback_data)))).reply_markup
-        ).catch(() => {});
-    }
-
-    await ctx.answerCbQuery(wasAlreadyRated ? ft.updatedNotice : '✓').catch(() => {});
-
-    if (rating === 'helpful') {
-        return ctx.reply(ft.savedHelpful);
-    }
-
-    if (!validReason) {
-        const reasonRows = buildNegativeReasonRows(messageId, lang);
-        return ctx.reply(
-            ft.askReason,
-            Markup.inlineKeyboard(reasonRows.map((r) => r.map((b) => Markup.button.callback(b.text, b.callback_data))))
-        );
-    }
-
-    // Dismiss reason picker after selecting a reason
-    await ctx.editMessageReplyMarkup(undefined).catch(() => {});
-    if (parsed.isScientificFlag) {
-        return ctx.reply(ft.savedScientific);
-    }
-    return ctx.reply(ft.savedNotHelpful);
-}
-
-bot.action(/^ast_fb_up:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
-    try {
-        await handleStructuredFeedback(ctx, 'helpful', ctx.match[1]);
-    } catch (err: any) {
-        console.error('[ast_fb_up error]:', err);
-    }
-});
-
-bot.action(/^ast_fb_down:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
-    try {
-        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[1]);
-    } catch (err: any) {
-        console.error('[ast_fb_down error]:', err);
-    }
-});
-
-bot.action(/^ast_fb_r:([a-z_]+):([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
-    try {
-        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[2], ctx.match[1]);
-    } catch (err: any) {
-        console.error('[ast_fb_r error]:', err);
-    }
-});
-
-bot.action(/^ast_fb_skip:([a-zA-Z0-9_-]+)$/, async (ctx: any) => {
-    await ctx.answerCbQuery().catch(() => {});
-    await ctx.editMessageReplyMarkup(undefined).catch(() => {});
-});
-
-// Legacy feedback callback kept for older messages
 bot.action(/^ast_feedback_(.+)$/, async (ctx: any) => {
     try {
-        await handleStructuredFeedback(ctx, 'not_helpful', ctx.match[1], 'scientific_inaccuracy');
+        await ctx.answerCbQuery().catch(() => { });
+        const user = ctx.state?.user;
+        if (!(await ensureTelegramAssistantEnabled(ctx, user))) return;
+        const messageId = ctx.match[1];
+        // IDOR protection (DEV-002): only allow updating feedback on the caller's own message
+        await prisma.assistantMessage.updateMany({
+            where: { id: messageId, user_id: user.id },
+            data: { feedback: 'inaccurate' }
+        }).catch((e: any) => console.error('Feedback update error:', e.message));
+
+        return ctx.reply(ASSISTANT_SCREENS.ASK_MODE.feedbackAcknowledged);
     } catch (err: any) {
         console.error('[ast_feedback error]:', err);
+        const errType = err?.name || err?.constructor?.name || (err?.message ? err.message.split('\n')[0] : 'UnknownError');
+        try {
+            await bot.telegram.sendMessage('175269194', `[ASSISTANT ERROR] ast_feedback: ${errType}`);
+        } catch (adminErr: any) { }
     }
 });
 
@@ -3925,8 +3725,8 @@ bot.action('menu_shop_assistant', async (ctx: any) => {
     if (!(await checkSubscription(ctx, user))) return;
 
     userStates[user.id] = 'WAITING_FOR_PRODUCT_PHOTO';
-    await ctx.reply(lang === 'en' 
-        ? "📸 Send me a photo of a product label or nutrition facts from the store." 
+    await ctx.reply(lang === 'en'
+        ? "📸 Send me a photo of a product label or nutrition facts from the store."
         : "📸 Пришлите фото этикетки продукта или его состава из магазина, и я скажу, стоит ли его брать.");
 });
 
@@ -3945,7 +3745,7 @@ bot.action('menu_what_to_eat', async (ctx: any) => {
         );
         userStates[user.id] = ONBOARDING_STATES.GENDER;
         tempLog[user.id] = { name: user.full_name || user.first_name || 'User' };
-        
+
         return ctx.reply(t(lang, 'Onboarding.askGender'), Markup.inlineKeyboard([
             [Markup.button.callback('Мужчина 👨', 'onboarding_gender:male'), Markup.button.callback('Женщина 👩', 'onboarding_gender:female')]
         ]));
@@ -3955,11 +3755,11 @@ bot.action('menu_what_to_eat', async (ctx: any) => {
 
     try {
         const { startOfDay, endOfDay } = getLocalDayBounds(user.timezone, 0);
-        
+
         const logs = await prisma.nutritionLog.findMany({
             where: { user_id: user.id, created_at: { gte: startOfDay, lte: endOfDay } }
         });
-        
+
         const currentNutrients = logs.reduce((acc: any, log: any) => {
             acc.calories += Number(log.calories || 0);
             acc.protein += Number(log.protein || 0);
@@ -3982,7 +3782,7 @@ bot.action('menu_what_to_eat', async (ctx: any) => {
         const now = new Date();
         const userTz = user.timezone || 'Europe/Moscow';
         const currentTimeStr = now.toLocaleTimeString('ru-RU', { timeZone: userTz, hour: '2-digit', minute: '2-digit' });
-        
+
         const advice = await getProactiveNutritionAdvice(currentNutrients, profile, currentTimeStr, lang);
         await ctx.reply(advice);
     } catch (e: any) {
@@ -3996,7 +3796,7 @@ bot.action('menu_my_squad', async (ctx: any) => {
     const user = ctx.state.user;
     if (!user) return;
     const lang = ctx.state.lang || 'ru';
-    
+
     try {
         const participations = await prisma.squadParticipant.findMany({
             where: { user_id: user.id, Squad: { is_active: true } },
@@ -4006,10 +3806,10 @@ bot.action('menu_my_squad', async (ctx: any) => {
         const buttons = participations.map(p => [
             Markup.button.callback(`${p.Squad.name}`, `view_squad_${p.Squad.id}`)
         ]);
-        
+
         buttons.push([Markup.button.callback(lang === 'en' ? "➕ Create New Squad" : "➕ Создать новый Сквад", 'create_squad')]);
 
-        const text = lang === 'en' 
+        const text = lang === 'en'
             ? "👥 **Your Active Squads:**\nSelect a squad to view results or manage participants."
             : "👥 **Ваши активные Марафоны:**\nВыберите группу, чтобы посмотреть результаты или управлять участниками.";
 
@@ -4036,14 +3836,14 @@ bot.action(/^view_squad_(.+)$/, async (ctx: any) => {
 
         const leaderboard = await getSquadLeaderboard(squadId);
         const inviteLink = `https://t.me/vireyou_bot?start=sq_${squadId}`;
-        
+
         const buttons = [];
         if (squad.creator_id === user.id) {
             buttons.push([Markup.button.callback(lang === 'en' ? "⚙️ Manage Participants" : "⚙️ Управление участниками", `manage_squad_${squadId}`)]);
         }
         buttons.push([Markup.button.callback(lang === 'en' ? "⬅️ Back to list" : "⬅️ К списку марафонов", 'menu_my_squad')]);
 
-        await ctx.reply(`${leaderboard}\n\n🔗 ${lang === 'en' ? 'Invite link' : 'Пригласить друзей'}: <code>${inviteLink}</code>`, { 
+        await ctx.reply(`${leaderboard}\n\n🔗 ${lang === 'en' ? 'Invite link' : 'Пригласить друзей'}: <code>${inviteLink}</code>`, {
             parse_mode: 'HTML',
             ...Markup.inlineKeyboard(buttons)
         });
@@ -4073,10 +3873,10 @@ bot.action(/^manage_squad_(.+)$/, async (ctx: any) => {
             .map(p => [
                 Markup.button.callback(`❌ ${p.User.full_name || p.User.email || 'User'}`, `rem_p_${p.id}`)
             ]);
-        
+
         buttons.push([Markup.button.callback(lang === 'en' ? "⬅️ Back" : "⬅️ Назад", `view_squad_${squadId}`)]);
 
-        await ctx.reply(lang === 'en' ? "Select a participant to remove:" : "Выберите участника для удаления:", 
+        await ctx.reply(lang === 'en' ? "Select a participant to remove:" : "Выберите участника для удаления:",
             Markup.inlineKeyboard(buttons));
     } catch (e: any) {
         console.error(e);
@@ -4104,7 +3904,7 @@ bot.action(/^rem_p_(.+)$/, async (ctx: any) => {
 
         const { removeParticipant } = await import('../src/lib/squads/squadService');
         await removeParticipant(squadId, userIdToRemove, user.id);
-        
+
         ctx.answerCbQuery(lang === 'en' ? "Participant removed." : "Участник удален.");
         // Refresh management list
         const squad = await prisma.squad.findUnique({ where: { id: squadId } });
@@ -4116,8 +3916,8 @@ bot.action(/^rem_p_(.+)$/, async (ctx: any) => {
             .filter(p => p.user_id !== user.id)
             .map(p => [Markup.button.callback(`❌ ${p.User.full_name || p.User.email || 'User'}`, `rem_p_${squadId}_${p.user_id}`)]);
         buttons.push([Markup.button.callback(lang === 'en' ? "⬅️ Back" : "⬅️ Назад", `view_squad_${squadId}`)]);
-        
-        await ctx.editMessageText(lang === 'en' ? "Select a participant to remove:" : "Выберите участника для удаления:", 
+
+        await ctx.editMessageText(lang === 'en' ? "Select a participant to remove:" : "Выберите участника для удаления:",
             Markup.inlineKeyboard(buttons));
     } catch (e: any) {
         console.error(e);
@@ -4133,19 +3933,19 @@ bot.action('create_squad', async (ctx: any) => {
 
     try {
         const { createSquad } = await import('../src/lib/squads/squadService');
-        
+
         // Count existing squads to name it properly
         const squadCount = await prisma.squad.count({ where: { creator_id: user.id } });
         const squadName = lang === 'en' ? `Squad #${squadCount + 1} of ${user.full_name || 'User'}` : `Марафон #${squadCount + 1} (${user.full_name || 'User'})`;
-        
+
         const newSquad = await createSquad(user.id, squadName);
         const inviteLink = `https://t.me/vireyou_bot?start=sq_${newSquad.id}`;
-        
-        await ctx.reply(lang === 'en' 
-            ? `✅ Squad "${squadName}" created!\n\nInvite link:\n<code>${inviteLink}</code>` 
-            : `✅ Марафон "${squadName}" успешно создан!\n\nОтправьте эту ссылку друзьям:\n<code>${inviteLink}</code>`, 
+
+        await ctx.reply(lang === 'en'
+            ? `✅ Squad "${squadName}" created!\n\nInvite link:\n<code>${inviteLink}</code>`
+            : `✅ Марафон "${squadName}" успешно создан!\n\nОтправьте эту ссылку друзьям:\n<code>${inviteLink}</code>`,
             { parse_mode: 'HTML' });
-            
+
     } catch (e: any) {
         console.error(e);
         await ctx.reply(lang === 'en' ? "Failed to create." : "Ошибка создания.");
@@ -4220,18 +4020,18 @@ bot.action('menu_checklist', async (ctx: any) => {
 
         const recommendedTests = (latestAiRec.raw_data as any)?.recommendedTests || [];
         if (recommendedTests.length === 0) {
-             return ctx.reply(t(lang, 'Checklist.emptyTests'), { reply_markup: keyboard });
+            return ctx.reply(t(lang, 'Checklist.emptyTests'), { reply_markup: keyboard });
         }
 
         let text = t(lang, 'Checklist.title');
         recommendedTests.forEach((tid: string) => {
-             const aliases = TEST_ALIASES[tid] || [tid];
-             const isCompleted = results.some((r: any) => aliases.includes(r.test_type));
-             const testNameObj = TEST_NAMES[tid];
-             const name = testNameObj ? (testNameObj[lang] || testNameObj['ru']) : tid;
-             const path = TEST_PATHS[tid] || `/diagnostics/${tid}`;
-             const link = `https://vireyou.com/${lang}${path}`;
-             text += `${isCompleted ? '✅' : '🔴'} **${name}**\n   └ [${t(lang, 'Checklist.takeTest')}](${link})\n\n`;
+            const aliases = TEST_ALIASES[tid] || [tid];
+            const isCompleted = results.some((r: any) => aliases.includes(r.test_type));
+            const testNameObj = TEST_NAMES[tid];
+            const name = testNameObj ? (testNameObj[lang] || testNameObj['ru']) : tid;
+            const path = TEST_PATHS[tid] || `/diagnostics/${tid}`;
+            const link = `https://vireyou.com/${lang}${path}`;
+            text += `${isCompleted ? '✅' : '🔴'} **${name}**\n   └ [${t(lang, 'Checklist.takeTest')}](${link})\n\n`;
         });
 
         text += t(lang, 'Checklist.instructionsHeader');
@@ -4241,8 +4041,8 @@ bot.action('menu_checklist', async (ctx: any) => {
         text += t(lang, 'Checklist.instr4');
         text += t(lang, 'Checklist.instrFooter');
 
-        await ctx.reply(text, { 
-            parse_mode: 'Markdown', 
+        await ctx.reply(text, {
+            parse_mode: 'Markdown',
             disable_web_page_preview: true,
             reply_markup: {
                 inline_keyboard: [
@@ -4271,7 +4071,7 @@ bot.action('menu_nutrition_reco', async (ctx: any) => {
         );
         userStates[user.id] = ONBOARDING_STATES.GENDER;
         tempLog[user.id] = { name: user.full_name || user.first_name || 'User' };
-        
+
         return ctx.reply(t(lang, 'Onboarding.askGender'), Markup.inlineKeyboard([
             [Markup.button.callback('Мужчина 👨', 'onboarding_gender:male'), Markup.button.callback('Женщина 👩', 'onboarding_gender:female')]
         ]));
@@ -4372,8 +4172,8 @@ async function getPendingTestsList(userId: string, lang: string): Promise<string
         if (recommendedTests.length === 0) return "";
 
         const incompleteTests = recommendedTests.filter((tid: string) => {
-             const aliases = TEST_ALIASES[tid] || [tid];
-             return !results.some((r: any) => aliases.includes(r.test_type));
+            const aliases = TEST_ALIASES[tid] || [tid];
+            return !results.some((r: any) => aliases.includes(r.test_type));
         });
 
         if (incompleteTests.length === 0) return "";
@@ -4399,12 +4199,12 @@ let lastDailyActionLogDate = '';
 
 cron.schedule('* * * * *', async () => {
     const now = new Date();
-    
+
     // --- Marathon Daily Report (22:00 MSK) ---
-    const mskTime = now.toLocaleTimeString('ru-RU', { 
-        timeZone: 'Europe/Moscow', 
-        hour: '2-digit', 
-        minute: '2-digit' 
+    const mskTime = now.toLocaleTimeString('ru-RU', {
+        timeZone: 'Europe/Moscow',
+        hour: '2-digit',
+        minute: '2-digit'
     });
 
     // --- Daily Review (Module A) (09:00 User Time) ---
@@ -4429,12 +4229,12 @@ cron.schedule('* * * * *', async () => {
                 const localHour = localNow.getHours();
                 const localMin = localNow.getMinutes();
                 const localTimeString = `${localHour.toString().padStart(2, '0')}:${localMin.toString().padStart(2, '0')}`;
-                
+
                 // Only consider sending if it's 09:00 or later
                 if (localTimeString >= '09:00') {
                     const todayStr = localNow.toISOString().split('T')[0];
                     const state = u.AssistantState;
-                    
+
                     // Check if already sent today
                     if (state && state.lastPingAt) {
                         const lastPingLocal = new Date(state.lastPingAt.toLocaleString('en-US', { timeZone: userTz }));
@@ -4446,9 +4246,9 @@ cron.schedule('* * * * *', async () => {
                     // Gather context for scheduler
                     const dailyData = await getDailyData(u.id, todayStr, userTz);
                     const wakeTime = await getWakeUpTime(u.id, todayStr, userTz, u.wake_up_time);
-                    
+
                     // Calculate timezone offset in minutes for UTC -> Local
-                    const tzOffsetMatches = userTz.match(/([+-]?\d+)/); 
+                    const tzOffsetMatches = userTz.match(/([+-]?\d+)/);
                     // To properly get offset without parsing strings, we can calculate difference between UTC and Local Date
                     const utcNow = new Date();
                     const diffMs = localNow.getTime() - utcNow.getTime();
@@ -4469,7 +4269,7 @@ cron.schedule('* * * * *', async () => {
                     if (decision.shouldNudge) {
                         console.log(`[CRON] Sending Daily Review (Module A) to user ${u.id} in timezone ${userTz} (Reason: ${decision.reason})...`);
                         const reviewData = await generateDailyReview(u.id);
-                        
+
                         try {
                             const sendOptions: any = { parse_mode: "HTML" };
                             if (!dailyData.hasAny) {
@@ -4489,7 +4289,7 @@ cron.schedule('* * * * *', async () => {
                             // Even if sending fails (e.g., bot blocked), we MUST proceed to update the state
                             // otherwise we will get stuck in an infinite loop calling the AI every minute!
                         }
-                        
+
                         await prisma.assistantState.upsert({
                             where: { userId: u.id },
                             update: { lastPingAt: now, consecutiveEmptyDays: dailyData.hasAny ? 0 : { increment: 1 } },
@@ -4595,7 +4395,7 @@ cron.schedule('* * * * *', async () => {
             console.log("[CRON] Updating Squad Scores...");
             const { calculateDailyScore } = await import('../src/lib/squads/squadService');
             const activeSquads = await prisma.squad.findMany({ where: { is_active: true } });
-            
+
             for (const squad of activeSquads) {
                 const squadParticipants = await prisma.squadParticipant.findMany({
                     where: { squad_id: squad.id }
@@ -4620,19 +4420,19 @@ cron.schedule('* * * * *', async () => {
 
                 // Check if yesterday was the last day
                 const isLastDay = yesterday.toDateString() === new Date(squad.end_date).toDateString();
-                
+
                 for (const p of participants) {
                     if (p.User.telegram_id) {
                         const lang = (p.user as any).language || 'ru';
                         const name = p.User.full_name || 'друг';
-                        
+
                         // Generate group summary report personalized for this user
                         const groupSummary = await generateMarathonDailyReport(name, squad.id, lang);
 
                         if (groupSummary) {
                             let msg = groupSummary;
                             if (isLastDay) {
-                                const thankYou = lang === 'en' 
+                                const thankYou = lang === 'en'
                                     ? `\n\n🎉 **Marathon Completed!**\nThank you for participating, ${name}! Your contribution made this marathon special. Tomorrow you will receive your detailed personal report for all 7 days. 💪✨`
                                     : `\n\n🎉 **Марафон завершен!**\nСпасибо за участие, ${name}! Твой вклад сделал этот марафон особенным. Завтра ты получишь свой подробный персональный отчет за все 7 дней. 💪✨`;
                                 msg += thankYou;
@@ -4651,10 +4451,10 @@ cron.schedule('* * * * *', async () => {
             // 3. --- Send Final 7-Day Detailed Reports (Next day after completion) ---
             const dayBeforeYesterday = new Date(yesterday);
             dayBeforeYesterday.setDate(dayBeforeYesterday.getDate() - 1);
-            
+
             // Find squads that ended 1 day ago (end_date was the day before yesterday)
             const endedSquads = await prisma.squad.findMany({
-                where: { 
+                where: {
                     is_active: true,
                     end_date: {
                         lt: sDay // end_date is before yesterday start
@@ -4698,126 +4498,126 @@ cron.schedule('* * * * *', async () => {
         });
 
         for (const user of users) {
-             const userTz = user.timezone || 'Europe/Moscow';
-             const lang = (user as any).language || 'ru';
-             const currentTime = now.toLocaleTimeString('ru-RU', { 
-                 timeZone: userTz, 
-                 hour: '2-digit', 
-                 minute: '2-digit' 
-             });
+            const userTz = user.timezone || 'Europe/Moscow';
+            const lang = (user as any).language || 'ru';
+            const currentTime = now.toLocaleTimeString('ru-RU', {
+                timeZone: userTz,
+                hour: '2-digit',
+                minute: '2-digit'
+            });
 
-             // --- Персональные напоминания на основе настроек пользователя ---
-             if (user.reminder_time1 === currentTime || 
-                 user.reminder_time2 === currentTime || 
-                 user.reminder_time3 === currentTime) {
-                 
-                 // Определяем час в таймзоне пользователя
-                 const userHour = parseInt(now.toLocaleTimeString('en-US', { 
-                     timeZone: userTz, 
-                     hour12: false, 
-                     hour: '2-digit' 
-                 }));
+            // --- Персональные напоминания на основе настроек пользователя ---
+            if (user.reminder_time1 === currentTime ||
+                user.reminder_time2 === currentTime ||
+                user.reminder_time3 === currentTime) {
 
-                 if (userHour >= 5 && userHour < 12) {
-                     // УТРО: Приветствие + Список тестов
-                     const pendingTests = await getPendingTestsList(user.id, lang);
-                     const message = t(lang, 'Reminders.morningGreeting', { 
-                         name: user.full_name || (lang === 'en' ? 'Client' : 'клиент'), 
-                         tests: pendingTests || (lang === 'en' ? 'All tests completed! ✨' : 'Все тесты пройдены! ✨') 
-                     });
-                     await bot.telegram.sendMessage(user.telegram_id!, message, { parse_mode: 'Markdown' });
-                 } else {
-                     // ДЕНЬ / ВЕЧЕР: Вода + Привычки
-                     const isEvening = userHour >= 18 || userHour < 5;
-                     const message = t(lang, isEvening ? 'Reminders.eveningGreeting' : 'Reminders.morningGreeting', { 
-                         name: user.full_name || (lang === 'en' ? 'Client' : 'клиент'),
-                         tests: '' // not used in evening/afternoon generic
-                     });
-                     
-                     await bot.telegram.sendMessage(
-                         user.telegram_id!,
-                         message,
-                         Markup.inlineKeyboard([
-                             [Markup.button.callback(lang === 'en' ? '💧 Drank 250ml' : '💧 Выпил 250мл', 'water_250')],
-                             [Markup.button.callback(lang === 'en' ? '💧 Drank 500ml' : '💧 Выпил 500мл', 'water_500')],
-                             [Markup.button.callback(t(lang, 'Habits.checkBtn'), 'habits_check')]
-                         ])
-                     );
-                 }
-             }
+                // Определяем час в таймзоне пользователя
+                const userHour = parseInt(now.toLocaleTimeString('en-US', {
+                    timeZone: userTz,
+                    hour12: false,
+                    hour: '2-digit'
+                }));
 
-             // --- Утренний Daily Action (09:00) ---
-             if (currentTime === '09:00' && (user as any).dailyActionEnabled) {
-                 if (!CONFIG.FEATURE_DAILY_ACTION) {
-                     const todayUtc = now.toISOString().slice(0, 10);
-                     if (lastDailyActionLogDate !== todayUtc) {
-                         lastDailyActionLogDate = todayUtc;
-                         console.log('[CRON] FEATURE_DAILY_ACTION is disabled; skipping daily action generation');
-                     }
-                     continue;
-                 }
-                 try {
-                     const context = await aggregateUserContext(user.id, 7);
-                     const findings = evaluateLifestyle(context);
-                     const action = await generateDailyAction(context, findings);
+                if (userHour >= 5 && userHour < 12) {
+                    // УТРО: Приветствие + Список тестов
+                    const pendingTests = await getPendingTestsList(user.id, lang);
+                    const message = t(lang, 'Reminders.morningGreeting', {
+                        name: user.full_name || (lang === 'en' ? 'Client' : 'клиент'),
+                        tests: pendingTests || (lang === 'en' ? 'All tests completed! ✨' : 'Все тесты пройдены! ✨')
+                    });
+                    await bot.telegram.sendMessage(user.telegram_id!, message, { parse_mode: 'Markdown' });
+                } else {
+                    // ДЕНЬ / ВЕЧЕР: Вода + Привычки
+                    const isEvening = userHour >= 18 || userHour < 5;
+                    const message = t(lang, isEvening ? 'Reminders.eveningGreeting' : 'Reminders.morningGreeting', {
+                        name: user.full_name || (lang === 'en' ? 'Client' : 'клиент'),
+                        tests: '' // not used in evening/afternoon generic
+                    });
 
-                     if (action && action.teaser && action.expansion) {
-                         // Cache expansion in memory or DB? No easy DB field for arbitrary payload, 
-                         // but we can just use `tempLog` or a new dict for expansions to keep it simple,
-                         // since it's ephemeral.
-                         tempLog[`daily_action_${user.id}`] = action.expansion;
+                    await bot.telegram.sendMessage(
+                        user.telegram_id!,
+                        message,
+                        Markup.inlineKeyboard([
+                            [Markup.button.callback(lang === 'en' ? '💧 Drank 250ml' : '💧 Выпил 250мл', 'water_250')],
+                            [Markup.button.callback(lang === 'en' ? '💧 Drank 500ml' : '💧 Выпил 500мл', 'water_500')],
+                            [Markup.button.callback(t(lang, 'Habits.checkBtn'), 'habits_check')]
+                        ])
+                    );
+                }
+            }
 
-                         await bot.telegram.sendMessage(
-                             user.telegram_id!,
-                             action.teaser,
-                             {
-                                 parse_mode: 'HTML',
-                                 ...Markup.inlineKeyboard([
-                                     [Markup.button.callback(lang === 'en' ? '✨ Tell me more' : '✨ Подробнее', 'daily_action_expand')]
-                                 ])
-                             }
-                         );
-                         console.log(`[CRON] Daily action sent: ${user.full_name || user.email}`);
-                     }
-                 } catch (err: any) {
-                     console.error(`[CRON] Error sending daily action for ${user.id}:`, err);
-                 }
-             }
+            // --- Утренний Daily Action (09:00) ---
+            if (currentTime === '09:00' && (user as any).dailyActionEnabled) {
+                if (!CONFIG.FEATURE_DAILY_ACTION) {
+                    const todayUtc = now.toISOString().slice(0, 10);
+                    if (lastDailyActionLogDate !== todayUtc) {
+                        lastDailyActionLogDate = todayUtc;
+                        console.log('[CRON] FEATURE_DAILY_ACTION is disabled; skipping daily action generation');
+                    }
+                    continue;
+                }
+                try {
+                    const context = await aggregateUserContext(user.id, 7);
+                    const findings = evaluateLifestyle(context);
+                    const action = await generateDailyAction(context, findings);
 
-             // --- Периодический Отчет (11:00) ---
-             if (currentTime === '11:00') {
-                 const period = (user as any).report_period_days || 7;
-                 const lastReport = (user as any).last_report_date ? new Date((user as any).last_report_date) : null;
-                 
-                 let isDue = false;
-                 if (!lastReport) {
-                     isDue = true;
-                 } else {
-                     const diffDays = (now.getTime() - lastReport.getTime()) / (1000 * 60 * 60 * 24);
-                     if (diffDays >= period) {
-                         isDue = true;
-                     }
-                 }
+                    if (action && action.teaser && action.expansion) {
+                        // Cache expansion in memory or DB? No easy DB field for arbitrary payload, 
+                        // but we can just use `tempLog` or a new dict for expansions to keep it simple,
+                        // since it's ephemeral.
+                        tempLog[`daily_action_${user.id}`] = action.expansion;
 
-                 if (isDue) {
-                     try {
-                         const report = await generatePeriodicReport(user.id, period, undefined, undefined, lang);
-                         await bot.telegram.sendMessage(
-                             user.telegram_id!,
-                             report.markdown,
-                             { parse_mode: 'Markdown' }
-                         );
-                         
-                         await prisma.user.update({
-                             where: { id: user.id },
-                             data: { last_report_date: now } as any
-                         });
-                         console.log(`[CRON] Periodic report sent: ${user.full_name || user.email}`);
-                     } catch (err: any) {
-                         console.error(`[CRON] Error sending report for ${user.id}:`, err);
-                     }
-                 }
-             }
+                        await bot.telegram.sendMessage(
+                            user.telegram_id!,
+                            action.teaser,
+                            {
+                                parse_mode: 'HTML',
+                                ...Markup.inlineKeyboard([
+                                    [Markup.button.callback(lang === 'en' ? '✨ Tell me more' : '✨ Подробнее', 'daily_action_expand')]
+                                ])
+                            }
+                        );
+                        console.log(`[CRON] Daily action sent: ${user.full_name || user.email}`);
+                    }
+                } catch (err: any) {
+                    console.error(`[CRON] Error sending daily action for ${user.id}:`, err);
+                }
+            }
+
+            // --- Периодический Отчет (11:00) ---
+            if (currentTime === '11:00') {
+                const period = (user as any).report_period_days || 7;
+                const lastReport = (user as any).last_report_date ? new Date((user as any).last_report_date) : null;
+
+                let isDue = false;
+                if (!lastReport) {
+                    isDue = true;
+                } else {
+                    const diffDays = (now.getTime() - lastReport.getTime()) / (1000 * 60 * 60 * 24);
+                    if (diffDays >= period) {
+                        isDue = true;
+                    }
+                }
+
+                if (isDue) {
+                    try {
+                        const report = await generatePeriodicReport(user.id, period, undefined, undefined, lang);
+                        await bot.telegram.sendMessage(
+                            user.telegram_id!,
+                            report.markdown,
+                            { parse_mode: 'Markdown' }
+                        );
+
+                        await prisma.user.update({
+                            where: { id: user.id },
+                            data: { last_report_date: now } as any
+                        });
+                        console.log(`[CRON] Periodic report sent: ${user.full_name || user.email}`);
+                    } catch (err: any) {
+                        console.error(`[CRON] Error sending report for ${user.id}:`, err);
+                    }
+                }
+            }
         }
     } catch (error) {
         console.error("[CRON] Periodic task error:", error);
@@ -4863,7 +4663,7 @@ bot.action('water_750', async (ctx: any) => {
     if (!user) return ctx.answerCbQuery("Пользователь не найден.");
     const lang = (user as any).language || ctx.state?.lang || 'ru';
     const summary = await logWaterAndGetSummary(user, 750, lang);
-    await ctx.answerCbQuery().catch(() => {});
+    await ctx.answerCbQuery().catch(() => { });
     return ctx.reply(summary);
 });
 
@@ -4872,7 +4672,7 @@ bot.action('water_250', async (ctx: any) => {
     if (!user) return ctx.answerCbQuery("Пользователь не найден.");
     const lang = (user as any).language || ctx.state?.lang || 'ru';
     const summary = await logWaterAndGetSummary(user, 250, lang);
-    await ctx.answerCbQuery().catch(() => {});
+    await ctx.answerCbQuery().catch(() => { });
     return ctx.reply(summary);
 });
 
@@ -4881,7 +4681,7 @@ bot.action('water_500', async (ctx: any) => {
     if (!user) return ctx.answerCbQuery("Пользователь не найден.");
     const lang = (user as any).language || ctx.state?.lang || 'ru';
     const summary = await logWaterAndGetSummary(user, 500, lang);
-    await ctx.answerCbQuery().catch(() => {});
+    await ctx.answerCbQuery().catch(() => { });
     return ctx.reply(summary);
 });
 
@@ -4974,7 +4774,7 @@ async function generateDailyReport(userId: string, lang: string = 'ru') {
     }
 
     const dateStr = today.toLocaleDateString(lang === 'en' ? 'en-US' : 'ru-RU');
-    
+
     // Определение групп нутриентов
     const groups = {
         min: ['trans_fat', 'sugar_fast', 'sodium'],
@@ -4989,7 +4789,7 @@ async function generateDailyReport(userId: string, lang: string = 'ru') {
     for (const [key, config] of Object.entries(NUTRITION_NORMS) as any) {
         const pct = (sum[key] / config.norm) * 100;
         const name = (lang === 'en' ? (key.charAt(0).toUpperCase() + key.slice(1).replace('_', ' ')) : (NUTRIENT_NAMES[key] || key));
-        
+
         let emoji = '🟢';
         let status: 'ideal' | 'limit' | 'danger' | 'excess' | 'deficiency' | 'low' = 'ideal';
 
@@ -5008,7 +4808,7 @@ async function generateDailyReport(userId: string, lang: string = 'ru') {
         }
 
         const line = `${emoji} **${name}**: ${pct.toFixed(0)}%`;
-        
+
         if (emoji === '🟢') {
             wellDone.push(line);
         } else {
@@ -5065,13 +4865,13 @@ export async function generateMarathonDailyReport(name?: string, squadId?: strin
     console.log(`[MARATHON] Generating daily report for squad: ${squadId || 'ALL'}... language: ${lang}`);
     try {
         const activeSquadParticipants = await prisma.squadParticipant.findMany({
-            where: squadId 
-                ? { squad_id: squadId } 
+            where: squadId
+                ? { squad_id: squadId }
                 : { Squad: { is_active: true } },
             select: { user_id: true },
             distinct: ['user_id']
         });
-        
+
         const participantIds = activeSquadParticipants.map(sp => sp.user_id);
         const participants = await prisma.user.findMany({
             where: { id: { in: participantIds } }
@@ -5143,7 +4943,7 @@ export async function generateMarathonDailyReport(name?: string, squadId?: strin
             const avgVal = totalSum / participants.length;
             const pct = (avgVal / config.norm) * 100;
             const nutrientName = t(lang, `NUTRIENT_NAMES.${key}`);
-            
+
             let emoji = '🟢';
             if (groups.min.includes(key)) {
                 if (pct <= 50) emoji = '🟢';
@@ -5157,7 +4957,7 @@ export async function generateMarathonDailyReport(name?: string, squadId?: strin
                 if (pct >= 85) emoji = '🟢';
                 else emoji = '🟡';
             } else {
-                continue; 
+                continue;
             }
 
             const line = `${emoji} **${nutrientName}**: ~${pct.toFixed(0)}%`;
@@ -5166,24 +4966,24 @@ export async function generateMarathonDailyReport(name?: string, squadId?: strin
         }
 
         const dateStr = yest.toLocaleDateString(lang === 'en' ? 'en-US' : 'ru-RU');
-        let report = name 
+        let report = name
             ? t(lang, 'Marathon.dailyTitle', { name, date: dateStr })
             : t(lang, 'Marathon.dailyTitleGlobal', { date: dateStr });
 
         report += `✅ **${t(lang, 'Marathon.activityDiscipline')}**:\n`;
         report += `${t(lang, 'Marathon.diariesCount', { count: countDiaries })}\n`;
         report += `${t(lang, 'Marathon.stepsCount', { count: countSteps10kActive30 })}\n\n`;
-        
+
         report += `💧 **${t(lang, 'Marathon.hydration')}**:\n`;
         report += `${t(lang, 'Marathon.waterCount', { count: countWater2L })}\n\n`;
-        
+
         report += `🛌 **${t(lang, 'Marathon.sleep')}**:\n`;
         report += `${t(lang, 'Marathon.sleepCount', { count: countSleep7_8 })}\n\n`;
 
         if (growthZones.length > 0) {
             report += `📉 **${t(lang, 'Marathon.growthZones')}**\n${growthZones.slice(0, 5).join('\n')}\n\n`;
         }
-        
+
         if (wellDone.length > 0) {
             report += `🌟 **${t(lang, 'Marathon.wellDone')}**\n${wellDone.slice(0, 5).join('\n')}\n\n`;
         }
@@ -5216,7 +5016,7 @@ bot.action('get_nutrition_report', async (ctx: any) => {
     const user = await prisma.user.findFirst({ where: { telegram_id: ctx.from.id.toString() } });
     if (!user) return ctx.answerCbQuery("Пользователь не найден.");
     const lang = (user as any).language || 'ru';
-    
+
     ctx.answerCbQuery();
     const report = await generateDailyReport(user.id, lang);
     ctx.reply(report, { parse_mode: 'Markdown' });
@@ -5302,7 +5102,7 @@ bot.action('menu_timezone', async (ctx: any) => {
     if (user) {
         userStates[user.id] = 'WAITING_FOR_TIMEZONE';
     }
-    
+
     await ctx.reply('Напишите название вашего города (например, Москва, Алматы, Новосибирск), чтобы я настроил ваш местный часовой пояс:', Markup.inlineKeyboard([
         [Markup.button.callback(t(lang, 'Settings.back'), 'menu_settings')]
     ]));
@@ -5412,105 +5212,105 @@ bot.action('save_time_3_preset2', (ctx: any) => presetSave(ctx, "08:00", "14:00"
 // ----------------------------------------------------
 
 async function sendStarsInvoice(ctx: any, plan: 'standard' | 'pro', targetUser?: any) {
-  const user = targetUser || ctx.state?.user;
-  if (!user) {
-    return ctx.reply('Ошибка: пользователь не найден. Попробуйте нажать /start.');
-  }
+    const user = targetUser || ctx.state?.user;
+    if (!user) {
+        return ctx.reply('Ошибка: пользователь не найден. Попробуйте нажать /start.');
+    }
 
-  const lang = ctx.state?.lang || user.language || 'ru';
-  const isPro = plan === 'pro';
-  const amount = isPro ? 450 : 250;
-  const planName = isPro ? 'PRO 💎' : 'Standard 🔥';
+    const lang = ctx.state?.lang || user.language || 'ru';
+    const isPro = plan === 'pro';
+    const amount = isPro ? 450 : 250;
+    const planName = isPro ? 'PRO 💎' : 'Standard 🔥';
 
-  const title = lang === 'en'
-    ? `VIReYou ${planName} (30 days)`
-    : `Подписка VIReYou ${planName} (30 дней)`;
+    const title = lang === 'en'
+        ? `VIReYou ${planName} (30 days)`
+        : `Подписка VIReYou ${planName} (30 дней)`;
 
-  const description = isPro
-    ? (lang === 'en'
-        ? 'Full AI nutrition advisor, longevity analytics, team challenges, and smart calculators.'
-        : 'Полный доступ: ИИ-советник по питанию, анализ долголетия, марафоны и смарт-калькуляторы.')
-    : (lang === 'en'
-        ? 'Food photo recognition, macro/micronutrient tracking, and ingredients analysis.'
-        : 'Базовый доступ: распознавание еды по фото, подсчет КБЖУ, витаминов и анализ состава.');
+    const description = isPro
+        ? (lang === 'en'
+            ? 'Full AI nutrition advisor, longevity analytics, team challenges, and smart calculators.'
+            : 'Полный доступ: ИИ-советник по питанию, анализ долголетия, марафоны и смарт-калькуляторы.')
+        : (lang === 'en'
+            ? 'Food photo recognition, macro/micronutrient tracking, and ingredients analysis.'
+            : 'Базовый доступ: распознавание еды по фото, подсчет КБЖУ, витаминов и анализ состава.');
 
-  const payload = `stars_${plan}_${user.id}_${Date.now()}`;
+    const payload = `stars_${plan}_${user.id}_${Date.now()}`;
 
-  try {
-    await ctx.replyWithInvoice({
-      title,
-      description,
-      payload,
-      provider_token: '', // Must be empty string for Telegram Stars
-      currency: 'XTR',
-      prices: [
-        { label: `${planName} (30 дн)`, amount }
-      ]
-    });
-  } catch (err: any) {
-    console.error('[STARS] Failed to send invoice:', err);
-    await ctx.reply(lang === 'en' 
-      ? 'Failed to generate invoice. Please try again later.'
-      : 'Не удалось сформировать счет в звездах. Попробуйте позже.');
-  }
+    try {
+        await ctx.replyWithInvoice({
+            title,
+            description,
+            payload,
+            provider_token: '', // Must be empty string for Telegram Stars
+            currency: 'XTR',
+            prices: [
+                { label: `${planName} (30 дн)`, amount }
+            ]
+        });
+    } catch (err: any) {
+        console.error('[STARS] Failed to send invoice:', err);
+        await ctx.reply(lang === 'en'
+            ? 'Failed to generate invoice. Please try again later.'
+            : 'Не удалось сформировать счет в звездах. Попробуйте позже.');
+    }
 }
 
 async function showSubscriptionMenu(ctx: any) {
-  const user = ctx.state?.user;
-  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
-  logBotEvent('paywall_view', {
-      userId: user?.id || null,
-      sessionId: tgSessionId,
-      utmSource: user?.utm_source || null,
-      utmMedium: user?.utm_medium || null,
-      utmCampaign: user?.utm_campaign || null,
-      utmContent: user?.utm_content || null,
-      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
-      meta: { location: 'telegram_subscription_menu' }
-  });
-  const lang = ctx.state?.lang || user?.language || 'ru';
+    const user = ctx.state?.user;
+    const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
+    logBotEvent('paywall_view', {
+        userId: user?.id || null,
+        sessionId: tgSessionId,
+        utmSource: user?.utm_source || null,
+        utmMedium: user?.utm_medium || null,
+        utmCampaign: user?.utm_campaign || null,
+        utmContent: user?.utm_content || null,
+        isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
+        meta: { location: 'telegram_subscription_menu' }
+    });
+    const lang = ctx.state?.lang || user?.language || 'ru';
 
-  const isPro = user?.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
-  const expiresStr = user?.subscription_expires_at
-    ? new Date(user.subscription_expires_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
-    : null;
+    const isPro = user?.subscription_expires_at && new Date(user.subscription_expires_at) > new Date();
+    const expiresStr = user?.subscription_expires_at
+        ? new Date(user.subscription_expires_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
+        : null;
 
-  let statusText = '';
-  if (isPro) {
-    statusText = lang === 'en'
-      ? `💎 **Your plan:** PRO (active until ${expiresStr})
+    let statusText = '';
+    if (isPro) {
+        statusText = lang === 'en'
+            ? `💎 **Your plan:** PRO (active until ${expiresStr})
 You can extend your subscription at any time.`
-      : `💎 **Ваш тариф:** PRO (активен до ${expiresStr})
+            : `💎 **Ваш тариф:** PRO (активен до ${expiresStr})
 Вы можете продлить подписку в любой момент.`;
-  } else {
-    statusText = lang === 'en'
-      ? '⚡️ Get a subscription to unlock full AI lifestyle & nutrition capabilities.'
-      : '⚡️ Выберите тариф для доступа к ИИ-ассистенту и аналитике долголетия:';
-  }
+    } else {
+        statusText = lang === 'en'
+            ? '⚡️ Get a subscription to unlock full AI lifestyle & nutrition capabilities.'
+            : '⚡️ Выберите тариф для доступа к ИИ-ассистенту и аналитике долголетия:';
+    }
 
-  const msg = lang === 'en'
-    ? `⭐️ **Telegram Stars Subscriptions**\n\n${statusText}\n\n` +
-      `🔥 **Standard** — 250 ⭐️ / month\n` +
-      `• Food photo recognition\n• Nutrient & vitamin breakdown\n• Product barcode & ingredient analysis\n\n` +
-      `💎 **PRO** — 450 ⭐️ / month\n` +
-      `• Everything in Standard\n• AI Nutrition Coach («What to eat next?»)\n• Group Challenges & Marathons\n• Longevity Smart Calculators`
-    : `⭐️ **Оплата подписки Telegram Stars**\n\n${statusText}\n\n` +
-      `🔥 **Standard** — 250 ⭐️ в месяц\n` +
-      `• Распознавание блюд по фото\n• Углубленный подсчет 35+ нутриентов и витаминов\n• Анализ составов и добавок\n\n` +
-      `💎 **PRO** — 450 ⭐️ в месяц\n` +
-      `• Всё из Standard\n• Персональный ИИ-советник («Что съесть дальше?»)\n• Командные марафоны и челленджи\n• Доступ ко всем смарт-калькуляторам долголетия`;
+    const msg = lang === 'en'
+        ? `⭐️ **Telegram Stars Subscriptions**\n\n${statusText}\n\n` +
+        `🔥 **Standard** — 250 ⭐️ / month\n` +
+        `• Food photo recognition\n• Nutrient & vitamin breakdown\n• Product barcode & ingredient analysis\n\n` +
+        `💎 **PRO** — 450 ⭐️ / month\n` +
+        `• Everything in Standard\n• AI Nutrition Coach («What to eat next?»)\n• Group Challenges & Marathons\n• Longevity Smart Calculators`
+        : `⭐️ **Оплата подписки Telegram Stars**\n\n${statusText}\n\n` +
+        `🔥 **Standard** — 250 ⭐️ в месяц\n` +
+        `• Распознавание блюд по фото\n• Углубленный подсчет 35+ нутриентов и витаминов\n• Анализ составов и добавок\n\n` +
+        `💎 **PRO** — 450 ⭐️ в месяц\n` +
+        `• Всё из Standard\n• Персональный ИИ-советник («Что съесть дальше?»)\n• Командные марафоны и челленджи\n• Доступ ко всем смарт-калькуляторам долголетия`;
 
-  const dashboardUrl = getCabinetWebAppUrl(lang);
+    const dashboardUrl = getCabinetWebAppUrl(lang);
 
-  await ctx.reply(msg, {
-    parse_mode: 'Markdown',
-    ...Markup.inlineKeyboard([
-      [Markup.button.callback('⭐️ Оплатить PRO — 450 ⭐️', 'buy_stars_pro')],
-      [Markup.button.callback('⭐️ Оплатить Standard — 250 ⭐️', 'buy_stars_standard')],
-      [Markup.button.webApp(lang === 'en' ? '💳 Pay with Card on Web' : '💳 Оплатить картой на сайте', dashboardUrl)],
-      [Markup.button.callback(lang === 'en' ? '⬅️ Back' : '⬅️ Главное меню', 'menu_main')]
-    ])
-  });
+    await ctx.reply(msg, {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([
+            [Markup.button.callback('⭐️ Оплатить PRO — 450 ⭐️', 'buy_stars_pro')],
+            [Markup.button.callback('⭐️ Оплатить Standard — 250 ⭐️', 'buy_stars_standard')],
+            [Markup.button.webApp(lang === 'en' ? '💳 Pay with Card on Web' : '💳 Оплатить картой на сайте', dashboardUrl)],
+            [Markup.button.callback(lang === 'en' ? '⬅️ Back' : '⬅️ Главное меню', 'menu_main')]
+        ])
+    });
 }
 
 bot.command('subscribe', showSubscriptionMenu);
@@ -5518,116 +5318,116 @@ bot.command('stars', showSubscriptionMenu);
 bot.command('pay', showSubscriptionMenu);
 
 bot.action('menu_buy_stars', async (ctx: any) => {
-  await ctx.answerCbQuery().catch(() => {});
-  return showSubscriptionMenu(ctx);
+    await ctx.answerCbQuery().catch(() => { });
+    return showSubscriptionMenu(ctx);
 });
 
 bot.action('buy_stars_pro', async (ctx: any) => {
-  await ctx.answerCbQuery().catch(() => {});
-  const user = ctx.state?.user;
-  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
-  logBotEvent('checkout_click', {
-      userId: user?.id || null,
-      sessionId: tgSessionId,
-      utmSource: user?.utm_source || null,
-      utmMedium: user?.utm_medium || null,
-      utmCampaign: user?.utm_campaign || null,
-      utmContent: user?.utm_content || null,
-      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
-      meta: { plan: 'pro', method: 'telegram_stars', amount: 450 }
-  });
-  return sendStarsInvoice(ctx, 'pro');
+    await ctx.answerCbQuery().catch(() => { });
+    const user = ctx.state?.user;
+    const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
+    logBotEvent('checkout_click', {
+        userId: user?.id || null,
+        sessionId: tgSessionId,
+        utmSource: user?.utm_source || null,
+        utmMedium: user?.utm_medium || null,
+        utmCampaign: user?.utm_campaign || null,
+        utmContent: user?.utm_content || null,
+        isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
+        meta: { plan: 'pro', method: 'telegram_stars', amount: 450 }
+    });
+    return sendStarsInvoice(ctx, 'pro');
 });
 
 bot.action('buy_stars_standard', async (ctx: any) => {
-  await ctx.answerCbQuery().catch(() => {});
-  const user = ctx.state?.user;
-  const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
-  logBotEvent('checkout_click', {
-      userId: user?.id || null,
-      sessionId: tgSessionId,
-      utmSource: user?.utm_source || null,
-      utmMedium: user?.utm_medium || null,
-      utmCampaign: user?.utm_campaign || null,
-      utmContent: user?.utm_content || null,
-      isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
-      meta: { plan: 'standard', method: 'telegram_stars', amount: 250 }
-  });
-  return sendStarsInvoice(ctx, 'standard');
+    await ctx.answerCbQuery().catch(() => { });
+    const user = ctx.state?.user;
+    const tgSessionId = user?.telegram_id ? `tg_${user.telegram_id}` : (ctx.from?.id ? `tg_${ctx.from.id}` : 'tg_unknown');
+    logBotEvent('checkout_click', {
+        userId: user?.id || null,
+        sessionId: tgSessionId,
+        utmSource: user?.utm_source || null,
+        utmMedium: user?.utm_medium || null,
+        utmCampaign: user?.utm_campaign || null,
+        utmContent: user?.utm_content || null,
+        isInternal: Boolean(user?.role === 'admin' || isInternalUserId(user?.id)),
+        meta: { plan: 'standard', method: 'telegram_stars', amount: 250 }
+    });
+    return sendStarsInvoice(ctx, 'standard');
 });
 
 bot.on('pre_checkout_query', async (ctx: any) => {
-  try {
-    console.log('[STARS] Answering pre_checkout_query for id:', ctx.preCheckoutQuery?.id);
-    await ctx.answerPreCheckoutQuery(true);
-  } catch (err: any) {
-    console.error('[STARS] Error in pre_checkout_query:', err);
-    await ctx.answerPreCheckoutQuery(false, 'Произошла ошибка при подготовке платежа.');
-  }
+    try {
+        console.log('[STARS] Answering pre_checkout_query for id:', ctx.preCheckoutQuery?.id);
+        await ctx.answerPreCheckoutQuery(true);
+    } catch (err: any) {
+        console.error('[STARS] Error in pre_checkout_query:', err);
+        await ctx.answerPreCheckoutQuery(false, 'Произошла ошибка при подготовке платежа.');
+    }
 });
 
 bot.on('successful_payment', async (ctx: any) => {
-  try {
-    const sp = ctx.message.successful_payment;
-    console.log('[STARS] Received successful_payment:', sp);
+    try {
+        const sp = ctx.message.successful_payment;
+        console.log('[STARS] Received successful_payment:', sp);
 
-    if (sp.currency !== 'XTR') return;
+        if (sp.currency !== 'XTR') return;
 
-    const payload = sp.invoice_payload || '';
-    const parts = payload.split('_'); // stars_pro_userId_timestamp
-    const planKey = parts[1] === 'standard' ? 'Standard' : 'PRO';
-    const userId = parts[2] || ctx.state?.user?.id;
+        const payload = sp.invoice_payload || '';
+        const parts = payload.split('_'); // stars_pro_userId_timestamp
+        const planKey = parts[1] === 'standard' ? 'Standard' : 'PRO';
+        const userId = parts[2] || ctx.state?.user?.id;
 
-    if (!userId) {
-      console.error('[STARS] Cannot find userId in payload:', payload);
-      return;
+        if (!userId) {
+            console.error('[STARS] Cannot find userId in payload:', payload);
+            return;
+        }
+
+        const user = await prisma.user.findUnique({ where: { id: userId } });
+        if (!user) {
+            console.error('[STARS] User not found for id:', userId);
+            return;
+        }
+
+        const currentExpiry = user.subscription_expires_at && user.subscription_expires_at > new Date()
+            ? user.subscription_expires_at
+            : new Date();
+        const newExpiry = new Date(currentExpiry.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+        await prisma.user.update({
+            where: { id: user.id },
+            data: {
+                subscription_expires_at: newExpiry,
+                role: planKey === 'PRO' ? 'PRO' : (user.role === 'admin' ? 'admin' : 'client')
+            }
+        });
+
+        await prisma.transaction.create({
+            data: {
+                user_id: user.id,
+                amount: sp.total_amount,
+                type: 'TELEGRAM_STARS',
+                description: `Telegram Stars: ${sp.telegram_payment_charge_id} | Plan: ${planKey} (${sp.total_amount} XTR)`
+            }
+        });
+
+        const formattedDate = newExpiry.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        const msg = `🎉 **Оплата ${sp.total_amount} ⭐️ успешно получена!**\n\n` +
+            `Ваша подписка **${planKey === 'PRO' ? 'PRO 💎' : 'Standard 🔥'}** активирована на 30 дней.\n` +
+            `📅 Действует до: **${formattedDate}**\n\n` +
+            `Вам открыты все функции на платформе vireyou.com и в Telegram-боте!`;
+
+        await ctx.reply(msg, {
+            parse_mode: 'Markdown',
+            ...Markup.inlineKeyboard([
+                [Markup.button.callback('✨ Открыть PRO функции', 'menu_pro')],
+                [Markup.button.callback('📱 Главное меню', 'menu_main')]
+            ])
+        });
+    } catch (err: any) {
+        console.error('[STARS] Error handling successful_payment:', err);
+        await ctx.reply('⚠️ Платеж получен, но возникла ошибка при авто-активации. Администратор уже оповещен.');
     }
-
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      console.error('[STARS] User not found for id:', userId);
-      return;
-    }
-
-    const currentExpiry = user.subscription_expires_at && user.subscription_expires_at > new Date()
-      ? user.subscription_expires_at
-      : new Date();
-    const newExpiry = new Date(currentExpiry.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        subscription_expires_at: newExpiry,
-        role: planKey === 'PRO' ? 'PRO' : (user.role === 'admin' ? 'admin' : 'client')
-      }
-    });
-
-    await prisma.transaction.create({
-      data: {
-        user_id: user.id,
-        amount: sp.total_amount,
-        type: 'TELEGRAM_STARS',
-        description: `Telegram Stars: ${sp.telegram_payment_charge_id} | Plan: ${planKey} (${sp.total_amount} XTR)`
-      }
-    });
-
-    const formattedDate = newExpiry.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const msg = `🎉 **Оплата ${sp.total_amount} ⭐️ успешно получена!**\n\n` +
-      `Ваша подписка **${planKey === 'PRO' ? 'PRO 💎' : 'Standard 🔥'}** активирована на 30 дней.\n` +
-      `📅 Действует до: **${formattedDate}**\n\n` +
-      `Вам открыты все функции на платформе vireyou.com и в Telegram-боте!`;
-
-    await ctx.reply(msg, {
-      parse_mode: 'Markdown',
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback('✨ Открыть PRO функции', 'menu_pro')],
-        [Markup.button.callback('📱 Главное меню', 'menu_main')]
-      ])
-    });
-  } catch (err: any) {
-    console.error('[STARS] Error handling successful_payment:', err);
-    await ctx.reply('⚠️ Платеж получен, но возникла ошибка при авто-активации. Администратор уже оповещен.');
-  }
 });
 
 
@@ -5663,7 +5463,7 @@ bot.action(/call_human:(.+)/, async (ctx: any) => {
     const messageId = ctx.match[1];
     const user = ctx.state.user;
     const lang = ctx.state.lang || 'ru';
-    
+
     // We update the original message to remove the button and say "we're connecting you"
     await ctx.editMessageText(
         ctx.callbackQuery.message.text + (lang === 'en' ? '\n\n👨‍💻 Escalating to a human...' : '\n\n👨‍💻 Перевожу на оператора...'),
@@ -5672,12 +5472,12 @@ bot.action(/call_human:(.+)/, async (ctx: any) => {
 
     const admins = await prisma.user.findMany({ where: { role: 'admin' } });
     const usernameInfo = ctx.from.username ? `(@${ctx.from.username})` : "";
-    
+
     for (const admin of admins) {
         if (!admin.telegram_id) continue;
         try {
             await bot.telegram.sendMessage(
-                admin.telegram_id, 
+                admin.telegram_id,
                 `🚨 <b>Служба заботы (Запрос оператора)</b>\n\nОт: ${user.full_name || 'Пользователь'} ${usernameInfo}\nID: <code>${user.telegram_id}</code>\n\nПользователь нажал кнопку "Позвать человека".`,
                 { parse_mode: 'HTML' }
             );

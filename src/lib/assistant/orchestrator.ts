@@ -11,6 +11,7 @@ export interface OrchestratorInput {
   userId: string;
   mode: 'ask' | 'daily_review';
   userQuery?: string;
+  conversationContext?: string;
   lang?: 'ru' | 'en';
   dryRun?: boolean;
   thinkingBudget?: number;
@@ -354,9 +355,13 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
   const { userId, mode, userQuery = '', lang = 'ru' } = input;
   const isEn = lang === 'en';
 
-  // 1. Pre-model Safety Filter
+  // 1. Pre-model Safety Filter (includes multi-turn conversationContext — UX-003 A04)
   if (userQuery) {
-    const gateCheck = safetyGate({ userText: userQuery, user: { lang } });
+    const gateCheck = safetyGate({
+      userText: userQuery,
+      conversationContext: input.conversationContext,
+      user: { lang }
+    });
     if (gateCheck.block) {
       const fallbackMsg = gateCheck.message || (isEn
         ? 'Please consult emergency services immediately regarding these symptoms.'
@@ -400,10 +405,11 @@ export async function runAssistantOrchestrator(input: OrchestratorInput): Promis
     if (input.dryRun) dryRunContextCache.set(cacheKey, context);
   }
 
-  // 2b. Special Groups conservative gate (requires user.special_groups from context)
+  // 2b. Special Groups conservative gate (requires user.special_groups from context + multi-turn conversationContext)
   if (userQuery && Array.isArray(context.anonymizedProfile?.special_groups) && context.anonymizedProfile.special_groups.length > 0) {
     const specialGate = safetyGate({
       userText: userQuery,
+      conversationContext: input.conversationContext,
       user: { lang },
       special_groups: context.anonymizedProfile.special_groups,
       isClinicalQuery: isClinicalQueryText(userQuery)
