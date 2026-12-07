@@ -602,7 +602,7 @@ export default function FatigueAssessmentTool({
         )}
       </div>
 
-      {/* TOOL-FSS.4: Isolated UX-003-Compatible Consent Modal (No medical use of synthetic score) */}
+      {/* TOOL-FSS.4 / FSS-R05: Test Demonstration Consent Modal (UX-003 not connected, no LLM use) */}
       {assistantModalOpen && (
         <div
           role="dialog"
@@ -611,11 +611,16 @@ export default function FatigueAssessmentTool({
         >
           <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4 border border-slate-200">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-[#1B3B2B] shrink-0" />
-                <h3 className="text-base font-bold text-slate-900">
-                  {isRu ? 'Согласие на передачу контекста' : 'Context Sharing Consent'}
-                </h3>
+              <div className="space-y-1">
+                <span className="inline-block text-[11px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                  {isRu ? 'Тестовая демонстрация' : 'Test Demonstration'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#1B3B2B] shrink-0" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    {isRu ? 'Демонстрация окна согласия (без UX-003)' : 'Consent Dialog Demo (UX-003 Not Connected)'}
+                  </h3>
+                </div>
               </div>
               <button
                 type="button"
@@ -631,8 +636,8 @@ export default function FatigueAssessmentTool({
               <>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   {isRu
-                    ? 'До научного и лицензионного согласования (TOOL-FSS.6) синтетический балл НЕ используется ИИ-ассистентом для медицинских рекомендаций или персональных выводов. Профиль не подгружается скрыто, данные не передаются через URL.'
-                    : 'Until scientific and licensing approval (TOOL-FSS.6), the synthetic score is NOT used by the AI Assistant for medical recommendations or personal conclusions. Profile data is never auto-loaded, and no data is placed in URLs.'}
+                    ? 'Это тестовая демонстрация интерфейса согласия. Фактическая интеграция с ИИ-ассистентом UX-003 не подключена, никакие данные в LLM не отправляются. До научного и лицензионного согласования (TOOL-FSS.6) синтетический балл не используется для медицинских рекомендаций.'
+                    : 'This is a test demonstration of the consent UI. Actual UX-003 AI Assistant integration is NOT connected and no data is sent to any LLM. Until scientific and licensing approval (TOOL-FSS.6), the synthetic score is never used for medical recommendations.'}
                 </p>
                 <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer text-xs sm:text-sm text-slate-800">
                   <input

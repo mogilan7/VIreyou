@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { createClient } from '@/utils/supabase/server';
-import { isToolFssPreviewAllowed } from '@/lib/tools/fss/access';
+import { evaluateToolFssAccess } from '@/lib/tools/fss/access';
 import { calculateFssScore } from '@/lib/tools/fss/engine';
 import {
   TOOL_FSS_SYNTHETIC_VERSION,
@@ -12,14 +12,53 @@ import {
   type ToolFssSavedSummary,
 } from '@/lib/tools/fss/types';
 
-async function getAuthenticatedUserId(): Promise<string | null> {
+async function authorizeToolFssServerAction(isEn: boolean): Promise<
+  | { ok: true; userId: string }
+  | { ok: false; code: string; error: string }
+> {
+  // 1. Check environment & explicit flag BEFORE any DB/auth calls (fail-closed)
+  const preCheck = evaluateToolFssAccess({ userId: '__env_probe__', role: 'admin' });
+  if (!preCheck.allowed) {
+    return {
+      ok: false,
+      code: preCheck.reason,
+      error: isEn
+        ? 'This synthetic test tool is disabled in this environment.'
+        : 'Синтетический тестовый инструмент отключён в данной среде.',
+    };
+  }
+
+  // 2. Resolve authenticated user & role strictly from server session + DB
+  let userId: string | null = null;
+  let role: string | null = null;
   try {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    return user?.id || null;
+    if (user?.id) {
+      userId = user.id;
+      const dbUser = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { role: true },
+      });
+      role = dbUser?.role || null;
+    }
   } catch {
-    return null;
+    userId = null;
   }
+
+  const access = evaluateToolFssAccess({ userId, role });
+  if (!access.allowed) {
+    const code = access.reason === 'DENIED_UNAUTHENTICATED' ? 'UNAUTHORIZED' : access.reason;
+    return {
+      ok: false,
+      code,
+      error: access.reason === 'DENIED_UNAUTHENTICATED'
+        ? (isEn ? 'Please sign in with an authorized preview account.' : 'Войдите под авторизованным тестовым аккаунтом.')
+        : (isEn ? 'Access denied: synthetic preview is restricted to authorized internal accounts.' : 'Доступ запрещён: синтетический Preview ограничен авторизованными внутренними аккаунтами.'),
+    };
+  }
+
+  return { ok: true, userId: userId! };
 }
 
 function mapRowToSummary(row: {
@@ -59,23 +98,11 @@ export async function saveToolFssResult(input: {
   | { success: false; code: string; error: string }
 > {
   const isEn = input.locale === 'en';
-
-  if (!isToolFssPreviewAllowed()) {
-    return {
-      success: false,
-      code: 'PREVIEW_ONLY',
-      error: isEn ? 'This test tool is only available in closed preview.' : 'Тестовый инструмент доступен только в закрытом Preview.',
-    };
+  const auth = await authorizeToolFssServerAction(isEn);
+  if (!auth.ok) {
+    return { success: false, code: auth.code, error: auth.error };
   }
-
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
-    return {
-      success: false,
-      code: 'UNAUTHORIZED',
-      error: isEn ? 'Please sign in to save your result.' : 'Войдите в аккаунт, чтобы сохранить результат.',
-    };
-  }
+  const userId = auth.userId;
 
   const version = input.version === TOOL_FSS_SYNTHETIC_VERSION ? input.version : TOOL_FSS_SYNTHETIC_VERSION;
   const calc = calculateFssScore(input.answers, version);
@@ -160,13 +187,11 @@ export async function getToolFssHistory(locale: ToolFssLocale = 'ru'): Promise<
   | { success: false; code: string; error: string }
 > {
   const isEn = locale === 'en';
-  if (!isToolFssPreviewAllowed()) {
-    return { success: false, code: 'PREVIEW_ONLY', error: isEn ? 'Preview only.' : 'Только в Preview.' };
+  const auth = await authorizeToolFssServerAction(isEn);
+  if (!auth.ok) {
+    return { success: false, code: auth.code, error: auth.error };
   }
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
-    return { success: false, code: 'UNAUTHORIZED', error: isEn ? 'Unauthorized.' : 'Требуется авторизация.' };
-  }
+  const userId = auth.userId;
 
   const rows = await prisma.test_results.findMany({
     where: {
@@ -189,13 +214,11 @@ export async function getToolFssResultById(
   | { success: false; code: string; error: string }
 > {
   const isEn = locale === 'en';
-  if (!isToolFssPreviewAllowed()) {
-    return { success: false, code: 'PREVIEW_ONLY', error: isEn ? 'Preview only.' : 'Только в Preview.' };
+  const auth = await authorizeToolFssServerAction(isEn);
+  if (!auth.ok) {
+    return { success: false, code: auth.code, error: auth.error };
   }
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
-    return { success: false, code: 'UNAUTHORIZED', error: isEn ? 'Unauthorized.' : 'Требуется авторизация.' };
-  }
+  const userId = auth.userId;
   if (!resultId || typeof resultId !== 'string') {
     return { success: false, code: 'INVALID_ID', error: isEn ? 'Invalid result ID.' : 'Некорректный ID результата.' };
   }
@@ -225,13 +248,11 @@ export async function deleteToolFssResult(
   locale: ToolFssLocale = 'ru'
 ): Promise<{ success: true } | { success: false; code: string; error: string }> {
   const isEn = locale === 'en';
-  if (!isToolFssPreviewAllowed()) {
-    return { success: false, code: 'PREVIEW_ONLY', error: isEn ? 'Preview only.' : 'Только в Preview.' };
+  const auth = await authorizeToolFssServerAction(isEn);
+  if (!auth.ok) {
+    return { success: false, code: auth.code, error: auth.error };
   }
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
-    return { success: false, code: 'UNAUTHORIZED', error: isEn ? 'Unauthorized.' : 'Требуется авторизация.' };
-  }
+  const userId = auth.userId;
   if (!resultId || typeof resultId !== 'string') {
     return { success: false, code: 'INVALID_ID', error: isEn ? 'Invalid result ID.' : 'Некорректный ID результата.' };
   }

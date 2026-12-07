@@ -68,6 +68,7 @@ export default async function SpecialistDashboard(props: { params: Promise<{ loc
                 .from('test_results')
                 .select('*')
                 .eq('user_id', activeClient.id)
+                .neq('test_type', 'tool-fss-synthetic')
                 .order('created_at', { ascending: false })
                 .limit(20);
 

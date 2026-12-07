@@ -25,7 +25,7 @@ export default async function ClientDashboardPage() {
         // 1. Fetch Supabase Profile & Results
         const [{ data: sbProfile, error: profileErr }, { data: sbResults, error: resultsErr }] = await Promise.all([
             supabase.from('profiles').select('full_name').eq('id', userId).maybeSingle(),
-            supabase.from('test_results').select('*').eq('user_id', userId).order('created_at', { ascending: false })
+            supabase.from('test_results').select('*').eq('user_id', userId).neq('test_type', 'tool-fss-synthetic').order('created_at', { ascending: false })
         ]);
 
         if (profileErr) console.warn('Profile fetch warning:', profileErr);

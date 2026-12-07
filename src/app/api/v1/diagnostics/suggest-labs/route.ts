@@ -60,7 +60,7 @@ export async function POST(req: Request) {
 
         // 2. Fetch Latest Questionnaire Scores
         const testResults = await prisma.test_results.findMany({
-            where: { user_id: userId },
+            where: { user_id: userId, test_type: { not: "tool-fss-synthetic" } },
             orderBy: { created_at: "desc" }
         });
 
