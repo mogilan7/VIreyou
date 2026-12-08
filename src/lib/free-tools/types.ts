@@ -93,6 +93,8 @@ export interface ToolAdaptation {
   targetPopulation: string;
   recallPeriod: string;
   items: string[];
+  /** Concise noun-phrase labels for each item, used in deterministic answer summaries. */
+  itemLabels?: string[];
   scaleMinLabel?: string;
   scaleMaxLabel?: string;
   limitations: string[];

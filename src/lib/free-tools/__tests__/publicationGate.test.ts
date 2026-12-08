@@ -120,7 +120,7 @@ describe('DEV-TOOLS-001.1 — catalog, empty categories, nav, sitemap', () => {
     const cat = getVisibleCatalog('ru', ADMIN, prevOn);
     expect(cat).toHaveLength(1);
     expect(cat[0].category.id).toBe('energy-fatigue');
-    expect(cat[0].tools.map((t) => t.def.toolId)).toEqual(['fss-9']);
+    expect(cat[0].tools.map((t) => t.def.toolId)).toEqual(['fatigue-recovery-demo']);
     expect(getVisibleCatalog('ru', REGULAR, prevOn)).toEqual([]);
     expect(isToolsNavVisible(prevOn)).toBe(true);
     expect(isToolsNavVisible(prevOff)).toBe(false);

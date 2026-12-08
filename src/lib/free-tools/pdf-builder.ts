@@ -195,7 +195,7 @@ export function generateDoctorReportPdfBytes(model: DoctorReportModel): Uint8Arr
 
   // Header
   drawTextBlock(
-    ru ? 'VIReYou · Отчёт по результатам инструмента (для врача)' : 'VIReYou · Scientific Tool Report (For Doctor Discussion)',
+    ru ? 'VIReYou · Отчёт по результатам опросника (для врача)' : 'VIReYou · Questionnaire Report (For Doctor Discussion)',
     30,
     '700',
     '#1B3B2B'
@@ -207,8 +207,16 @@ export function generateDoctorReportPdfBytes(model: DoctorReportModel): Uint8Arr
     '#475569'
   );
   drawTextBlock(
-    `${ru ? 'Дата формирования' : 'Generated'}: ${new Date(model.generatedAtIso).toLocaleString(ru ? 'ru-RU' : 'en-US')}`,
-    20,
+    `${ru ? 'Дата прохождения' : 'Completed'}: ${new Date(model.generatedAtIso).toLocaleString(ru ? 'ru-RU' : 'en-US')} · ${
+      ru ? 'Период оценки' : 'Recall period'
+    }: ${model.recallPeriod}`,
+    19,
+    '400',
+    '#64748B'
+  );
+  drawTextBlock(
+    `${ru ? 'Полнота заполнения' : 'Completeness'}: ${model.completenessLabel}`,
+    19,
     '400',
     '#64748B'
   );
@@ -240,59 +248,63 @@ export function generateDoctorReportPdfBytes(model: DoctorReportModel): Uint8Arr
     drawTextBlock(`• ${m.label}: ${m.display} (${ru ? 'диапазон' : 'range'} ${m.range})`, 22, '600', '#0F172A');
   }
 
-  drawSectionTitle(ru ? '2. Научная интерпретация' : '2. Scientific Interpretation');
-  if (model.interpretation.approved) {
-    drawTextBlock(model.interpretation.label, 22, '700', '#1B3B2B');
-    drawTextBlock(model.interpretation.summary, 20, '400', '#334155');
-  } else {
-    drawTextBlock(model.interpretation.headline, 22, '700', '#92400E');
-    drawTextBlock(model.interpretation.explanation, 20, '400', '#334155');
+  if (model.answerProfile) {
+    drawSectionTitle(ru ? '2. Описательное резюме ответов' : '2. Descriptive Answer Summary');
+    drawTextBlock(model.answerProfile.narrative, 20, '400', '#0F172A');
+    if (model.answerProfile.mostFrequent.length > 0 && model.answerProfile.uniformValue === null) {
+      drawTextBlock(
+        `${ru ? 'Отмечалось чаще' : 'Noted most often'}: ${model.answerProfile.mostFrequent
+          .slice(0, 3)
+          .map((i) => `${i.label} (${i.value}/7)`)
+          .join('; ')}`,
+        19,
+        '400',
+        '#334155'
+      );
+    }
+    if (model.answerProfile.leastFrequent.length > 0) {
+      drawTextBlock(
+        `${ru ? 'Отмечалось реже' : 'Noted less often'}: ${model.answerProfile.leastFrequent
+          .slice(0, 3)
+          .map((i) => `${i.label} (${i.value}/7)`)
+          .join('; ')}`,
+        19,
+        '400',
+        '#334155'
+      );
+    }
   }
 
-  drawSectionTitle(ru ? '3. Динамика и абсолютное изменение' : '3. Trend & Absolute Change');
   if (model.delta) {
+    drawSectionTitle(ru ? '3. Динамика (сохранённые измерения)' : '3. Trend (Saved Measurements)');
     const fmtDelta = (v: number | null) => (v === null ? '—' : v > 0 ? `+${v}` : String(v));
-    drawTextBlock(
-      `${ru ? 'Серия' : 'Series'}: ${model.delta.instrumentVersion} / ${model.delta.languageVersion}${
-        model.isDemoHistory ? (ru ? ' (демонстрационные данные)' : ' (demonstration data)') : ''
-      }`,
-      20,
-      '600',
-      '#334155'
-    );
     drawTextBlock(
       `${ru ? 'Последнее значение' : 'Latest'}: ${model.delta.latestValue} · ${
         ru ? 'К предыдущему' : 'Vs previous'
       }: ${fmtDelta(model.delta.deltaFromPrevious)} · ${
         ru ? 'К первому' : 'Vs baseline'
       }: ${fmtDelta(model.delta.deltaFromFirst)}`,
-      21,
+      20,
       '600',
       '#0F172A'
     );
     drawTextBlock(model.delta.disclaimer, 18, '400', '#64748B');
-    for (const pt of model.historyPoints.slice(-10)) {
-      drawTextBlock(`   - ${pt.dateLabel}: ${pt.valueDisplay}`, 18, '400', '#475569');
-    }
-  } else {
-    drawTextBlock(ru ? 'Сохранённая история отсутствует.' : 'No saved history.', 20, '400', '#475569');
   }
 
-  drawSectionTitle(ru ? '4. Ограничения методики' : '4. Limitations');
+  drawSectionTitle(ru ? '4. Вопросы для обсуждения с врачом' : '4. Questions to Discuss With a Doctor');
+  for (const q of model.doctorQuestions) {
+    drawTextBlock(`• ${q}`, 20, '400', '#334155');
+  }
+
+  drawSectionTitle(ru ? '5. Ограничения методики' : '5. Limitations');
   for (const l of model.limitations) {
     drawTextBlock(`• ${l}`, 20, '400', '#334155');
   }
   drawTextBlock(`${ru ? 'Авторство' : 'Authors'}: ${model.authors}`, 18, '400', '#64748B');
-  drawTextBlock(`${ru ? 'Лицензионные условия' : 'License'}: ${model.licenseReference}`, 18, '400', '#64748B');
-
-  drawSectionTitle(ru ? '5. Дальнейшие действия' : '5. Next Steps');
-  drawTextBlock(model.nextSteps.note, 20, '400', '#334155');
-  for (const it of model.nextSteps.items) {
-    drawTextBlock(`• ${it.text}`, 20, '400', '#0F172A');
-  }
+  drawTextBlock(`${ru ? 'Статус методики' : 'Status'}: ${model.licenseReference}`, 18, '400', '#64748B');
 
   if (model.userObservations) {
-    drawSectionTitle(ru ? '6. Дополнительные наблюдения пользователя' : '6. Voluntary User Observations');
+    drawSectionTitle(ru ? '6. Добровольные наблюдения пользователя' : '6. Voluntary User Observations');
     drawTextBlock(model.userObservations, 20, '400', '#0F172A');
   }
 

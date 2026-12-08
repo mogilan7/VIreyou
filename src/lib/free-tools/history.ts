@@ -50,10 +50,10 @@ export function buildDemoSeries(locale: ToolLocale): SavedToolResultSummary[] {
   const base = Date.UTC(2026, 10, 1);
   return sums.map((sum, i) => ({
     id: `demo-${i + 1}`,
-    toolId: 'fss-9',
+    toolId: 'fatigue-recovery-demo',
     createdAt: new Date(base + i * 7 * 24 * 3600 * 1000).toISOString(),
-    instrumentVersion: 'synthetic-test-v1',
-    languageVersion: locale === 'ru' ? 'ru-synthetic-1' : 'en-synthetic-1',
+    instrumentVersion: 'author-demo-v1',
+    languageVersion: locale === 'ru' ? 'ru-author-demo-1' : 'en-author-demo-1',
     locale,
     isSynthetic: true,
     metrics: [

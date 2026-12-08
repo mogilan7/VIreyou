@@ -13,8 +13,10 @@ import QuantitativeResultCard from './QuantitativeResultCard';
 import ScientificInterpretationCard from './ScientificInterpretationCard';
 import ToolLimitationsCard from './ToolLimitationsCard';
 import NextStepsCard from './NextStepsCard';
+import PracticalGuidanceCard from './PracticalGuidanceCard';
 import UserObservationsInput from './UserObservationsInput';
 import DoctorReportActions from './DoctorReportActions';
+import { buildAnswerProfile } from '@/lib/free-tools/summary';
 import {
   buildDoctorReportModel,
   resolveNextSteps,
@@ -155,6 +157,10 @@ export default function ToolRunner({
     setIndex(0);
     setResult(null);
     setFeedback(null);
+    setIncludePersonalConsent(false);
+    setParticipantLabel('');
+    setUserObservations('');
+    setMeasuredAtIso(undefined);
     setStep('intro');
   };
 
@@ -195,6 +201,11 @@ export default function ToolRunner({
     (s) => s.instrumentVersion === def.instrumentVersion && s.languageVersion === ad.languageVersion
   ) || activeSeries[0];
 
+  const answerProfile = useMemo(() => {
+    if (!result || answers.some((a) => a === null)) return null;
+    return buildAnswerProfile(def, answers as number[], locale);
+  }, [def, result, answers, locale]);
+
   const interpretation = useMemo(
     () => (result ? resolveScientificInterpretation(def, result, locale) : null),
     [def, result, locale]
@@ -209,6 +220,7 @@ export default function ToolRunner({
             locale,
             series: primarySeries,
             isDemoHistory: !(canPersist && isAuthenticated),
+            answerProfile,
             includePersonalConsent,
             participantLabel,
             userObservations,
@@ -222,6 +234,7 @@ export default function ToolRunner({
       primarySeries,
       canPersist,
       isAuthenticated,
+      answerProfile,
       includePersonalConsent,
       participantLabel,
       userObservations,
@@ -291,11 +304,11 @@ export default function ToolRunner({
               <span>{ad.scaleMinLabel}</span>
               <span className="text-right">{ad.scaleMaxLabel}</span>
             </div>
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2" role="radiogroup">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup">
               {def.responseOptions.map((opt) => (
                 <label
                   key={opt.value}
-                  className={`min-h-[44px] flex items-center justify-center rounded-xl border text-sm font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#1B3B2B] ${
+                  className={`min-h-[44px] px-3.5 py-2 flex items-center gap-2.5 rounded-xl border text-sm font-medium cursor-pointer focus-within:ring-2 focus-within:ring-[#1B3B2B] ${
                     current === opt.value
                       ? 'bg-[#1B3B2B] text-white border-[#1B3B2B]'
                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -310,7 +323,8 @@ export default function ToolRunner({
                     className="sr-only"
                     data-testid={`opt-${opt.value}`}
                   />
-                  <span>{opt.label?.[locale] ?? opt.value}</span>
+                  <span className="font-bold">{opt.value}</span>
+                  {opt.label?.[locale] && <span className="text-xs sm:text-sm">— {opt.label[locale]}</span>}
                 </label>
               ))}
             </div>
@@ -365,6 +379,7 @@ export default function ToolRunner({
             </h2>
 
             <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
+            {answerProfile && <PracticalGuidanceCard profile={answerProfile} locale={locale} />}
             <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
             <ToolLimitationsCard def={def} locale={locale} />
             <NextStepsCard nextSteps={nextSteps} locale={locale} />

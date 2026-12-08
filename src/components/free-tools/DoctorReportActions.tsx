@@ -82,11 +82,15 @@ export default function DoctorReportActions({ model }: { model: DoctorReportMode
       >
         <header className="border-b border-slate-300 pb-3 space-y-1">
           <h1 className="text-xl font-bold text-[#1B3B2B]">
-            {ru ? 'VIReYou · Отчёт по результатам инструмента (для врача)' : 'VIReYou · Scientific Tool Report (For Doctor Discussion)'}
+            {ru ? 'VIReYou · Отчёт по результатам опросника (для врача)' : 'VIReYou · Questionnaire Report (For Doctor Discussion)'}
           </h1>
           <p className="text-xs text-slate-600">
             {model.toolTitle} · {model.instrumentVersion} ({model.languageVersion}) ·{' '}
             {new Date(model.generatedAtIso).toLocaleString(ru ? 'ru-RU' : 'en-US')}
+          </p>
+          <p className="text-xs text-slate-600">
+            {ru ? 'Период оценки' : 'Recall period'}: {model.recallPeriod} ·{' '}
+            {ru ? 'Полнота заполнения' : 'Completeness'}: {model.completenessLabel}
           </p>
           {model.participantLabel && (
             <p className="text-xs font-semibold">
@@ -112,30 +116,21 @@ export default function DoctorReportActions({ model }: { model: DoctorReportMode
           </ul>
         </section>
 
-        <section>
-          <h2 className="font-bold text-base mb-1">{ru ? '2. Научная интерпретация' : '2. Scientific Interpretation'}</h2>
-          {model.interpretation.approved ? (
-            <p>
-              <strong>{model.interpretation.label}:</strong> {model.interpretation.summary}
-            </p>
-          ) : (
-            <p>
-              <strong>{model.interpretation.headline}.</strong> {model.interpretation.explanation}
-            </p>
-          )}
-        </section>
-
-        {model.delta && (
+        {model.answerProfile && (
           <section>
-            <h2 className="font-bold text-base mb-1">{ru ? '3. Динамика и абсолютное изменение' : '3. Trend & Absolute Change'}</h2>
-            <p className="text-xs text-slate-700">{model.delta.disclaimer}</p>
-            <p>
-              {ru ? 'Последнее' : 'Latest'}: {model.delta.latestValue} · {ru ? 'К предыдущему' : 'Vs previous'}:{' '}
-              {model.delta.deltaFromPrevious ?? '—'} · {ru ? 'К первому' : 'Vs baseline'}:{' '}
-              {model.delta.deltaFromFirst ?? '—'}
-            </p>
+            <h2 className="font-bold text-base mb-1">{ru ? '2. Описательное резюме ответов' : '2. Descriptive Answer Summary'}</h2>
+            <p className="text-xs">{model.answerProfile.narrative}</p>
           </section>
         )}
+
+        <section>
+          <h2 className="font-bold text-base mb-1">{ru ? '3. Вопросы для обсуждения с врачом' : '3. Questions to Discuss With a Doctor'}</h2>
+          <ul className="list-disc pl-5 text-xs">
+            {model.doctorQuestions.map((q) => (
+              <li key={q}>{q}</li>
+            ))}
+          </ul>
+        </section>
 
         <section>
           <h2 className="font-bold text-base mb-1">{ru ? '4. Ограничения методики' : '4. Limitations'}</h2>
@@ -146,15 +141,10 @@ export default function DoctorReportActions({ model }: { model: DoctorReportMode
           </ul>
         </section>
 
-        <section>
-          <h2 className="font-bold text-base mb-1">{ru ? '5. Дальнейшие действия' : '5. Next Steps'}</h2>
-          <p className="text-xs">{model.nextSteps.note}</p>
-        </section>
-
         {model.userObservations && (
           <section>
             <h2 className="font-bold text-base mb-1">
-              {ru ? '6. Дополнительные наблюдения пользователя' : '6. Voluntary User Observations'}
+              {ru ? '5. Добровольные наблюдения пользователя' : '5. Voluntary User Observations'}
             </h2>
             <p className="whitespace-pre-wrap text-xs">{model.userObservations}</p>
           </section>

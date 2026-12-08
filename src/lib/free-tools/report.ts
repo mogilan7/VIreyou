@@ -1,4 +1,5 @@
 import type { HistorySeries } from './history';
+import type { AnswerProfile } from './summary';
 import type { FreeToolDefinition, ToolLocale, ToolScoreResult } from './types';
 
 /**
@@ -34,11 +35,11 @@ export function resolveScientificInterpretation(
       approved: false,
       reason: 'SYNTHETIC_TOOL',
       headline: ru
-        ? 'Клиническая интерпретация отключена (синтетический тест)'
-        : 'Clinical interpretation disabled (synthetic test)',
+        ? 'Клиническая интерпретация отключена (демонстрационный опросник)'
+        : 'Clinical interpretation disabled (demonstration questionnaire)',
       explanation: ru
-        ? 'Утверждения являются синтетическими. Пороговые значения и клинические категории FSS-9 намеренно не применяются до завершения научного и лицензионного согласования (TOOL-FSS.02).'
-        : 'Statements are synthetic. FSS-9 thresholds and clinical categories are intentionally not applied until scientific and licensing approval is completed (TOOL-FSS.02).',
+        ? 'Это авторский невалидированный демонстрационный опросник. Клинические пороги, диагнозы и категории риска не применяются.'
+        : 'This is an unvalidated author demonstration questionnaire. Clinical thresholds, diagnoses, and risk categories are not applied.',
     };
   }
 
@@ -168,15 +169,18 @@ export interface DoctorReportModel {
   syntheticWarning: string | null;
   instrumentVersion: string;
   languageVersion: string;
+  recallPeriod: string;
+  completenessLabel: string;
   authors: string;
   licenseReference: string;
   metrics: Array<{ label: string; display: string; range: string }>;
+  answerProfile: AnswerProfile | null;
   interpretation: ResolvedInterpretation;
   nextSteps: ResolvedNextSteps;
+  doctorQuestions: string[];
   limitations: string[];
   delta: SeriesDeltaSummary | null;
   historyPoints: Array<{ dateLabel: string; valueDisplay: string }>;
-  isDemoHistory: boolean;
   participantLabel: string | null;
   userObservations: string | null;
   generalDisclaimer: string;
@@ -188,6 +192,7 @@ export function buildDoctorReportModel(params: {
   locale: ToolLocale;
   series: HistorySeries | undefined;
   isDemoHistory: boolean;
+  answerProfile?: AnswerProfile | null;
   includePersonalConsent: boolean;
   participantLabel?: string;
   userObservations?: string;
@@ -197,10 +202,32 @@ export function buildDoctorReportModel(params: {
   const ru = locale === 'ru';
   const ad = def.adaptations[locale];
   const primaryDef = def.scoring.metrics.find((m) => m.primary) || def.scoring.metrics[0];
-  const delta = computeAbsoluteDelta(series, primaryDef.key, primaryDef.decimals, locale);
+
+  // Never include fictional/demo historical measurements in a personal Doctor Report.
+  const realSeries = isDemoHistory ? undefined : series;
+  const delta = computeAbsoluteDelta(realSeries, primaryDef.key, primaryDef.decimals, locale);
 
   const cleanLabel = includePersonalConsent ? (params.participantLabel || '').trim().slice(0, 120) || null : null;
   const cleanObs = includePersonalConsent ? (params.userObservations || '').trim().slice(0, 1500) || null : null;
+
+  const answeredCount = params.answerProfile?.answeredCount ?? result.itemCount;
+  const completenessLabel = ru
+    ? `${answeredCount} из ${def.itemCount} вопросов (100%)`
+    : `${answeredCount} of ${def.itemCount} questions (100%)`;
+
+  const doctorQuestions = ru
+    ? [
+        'Как давно появились эти ощущения и меняются ли они в течение недели?',
+        'Какие проявления (утренняя усталость, спад днём, снижение концентрации) мешают больше всего?',
+        'Помогает ли отдых или сон чувствовать себя более бодро?',
+        'Какие факторы образа жизни или нагрузки совпадают с периодами упадка сил?',
+      ]
+    : [
+        'How long have these feelings been present and do they vary across the week?',
+        'Which aspects (morning tiredness, midday slump, reduced focus) affect you most?',
+        'Does rest or sleep help you feel more refreshed?',
+        'Which lifestyle or workload factors coincide with low-energy periods?',
+      ];
 
   return {
     generatedAtIso: params.generatedAtIso || new Date().toISOString(),
@@ -210,11 +237,13 @@ export function buildDoctorReportModel(params: {
     isSynthetic: def.isSynthetic,
     syntheticWarning: def.isSynthetic
       ? ru
-        ? 'ДЕМОНСТРАЦИОННЫЙ ОТЧЁТ (СИНТЕТИЧЕСКИЙ ТЕСТ). Не является официальной шкалой FSS-9 и не используется для постановки диагноза или лечения.'
-        : 'DEMONSTRATION REPORT (SYNTHETIC TEST). Not the official FSS-9 scale; must not be used for diagnosis or treatment.'
+        ? 'НЕВАЛИДИРОВАННЫЙ ДЕМОНСТРАЦИОННЫЙ ОПРОСНИК. Не является медицинским тестом и не используется для постановки диагноза или назначения лечения.'
+        : 'UNVALIDATED DEMONSTRATION QUESTIONNAIRE. Not a medical test; must not be used for diagnosis or treatment.'
       : null,
     instrumentVersion: def.instrumentVersion,
     languageVersion: ad.languageVersion,
+    recallPeriod: ad.recallPeriod,
+    completenessLabel,
     authors: ad.authors,
     licenseReference: ad.licenseReference,
     metrics: result.metrics.map((m) => {
@@ -225,18 +254,19 @@ export function buildDoctorReportModel(params: {
         range: `${m.min}–${m.max}`,
       };
     }),
+    answerProfile: params.answerProfile ?? null,
     interpretation: resolveScientificInterpretation(def, result, locale),
     nextSteps: resolveNextSteps(def, locale),
+    doctorQuestions,
     limitations: ad.limitations,
     delta,
-    historyPoints: (series?.points || []).map((p) => ({
+    historyPoints: (realSeries?.points || []).map((p) => ({
       dateLabel: new Date(p.createdAt).toLocaleDateString(ru ? 'ru-RU' : 'en-US'),
       valueDisplay:
         typeof p.values[primaryDef.key] === 'number'
           ? p.values[primaryDef.key].toFixed(primaryDef.decimals)
           : '—',
     })),
-    isDemoHistory,
     participantLabel: cleanLabel,
     userObservations: cleanObs,
     generalDisclaimer: ru

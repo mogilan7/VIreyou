@@ -53,9 +53,9 @@ describe('DEV-TOOLS-001 — Server Actions (Gate, Anti-Tampering, Minimization, 
 
   it('blocks direct Server Action calls in production even with all flags and admin', async () => {
     process.env.VERCEL_ENV = 'production';
-    const s = await saveFreeToolResult({ toolId: 'fss-9', answers: Array(9).fill(4), locale: 'ru' });
-    const h = await getFreeToolHistory('fss-9', 'ru');
-    const d = await deleteFreeToolResult('fss-9', 'res-1', 'ru');
+    const s = await saveFreeToolResult({ toolId: 'fatigue-recovery-demo', answers: Array(9).fill(4), locale: 'ru' });
+    const h = await getFreeToolHistory('fatigue-recovery-demo', 'ru');
+    const d = await deleteFreeToolResult('fatigue-recovery-demo', 'res-1', 'ru');
     expect(s.success).toBe(false);
     expect(h.success).toBe(false);
     expect(d.success).toBe(false);
@@ -65,19 +65,19 @@ describe('DEV-TOOLS-001 — Server Actions (Gate, Anti-Tampering, Minimization, 
   it('blocks persistence in guest-sim mode (canPersist=false) and for non-internal users', async () => {
     process.env.ENABLE_FREE_TOOLS_GUEST_SIM = 'true';
     mockGetUser.mockResolvedValue({ data: { user: null } });
-    const guestSave = await saveFreeToolResult({ toolId: 'fss-9', answers: Array(9).fill(4), locale: 'en' });
+    const guestSave = await saveFreeToolResult({ toolId: 'fatigue-recovery-demo', answers: Array(9).fill(4), locale: 'en' });
     expect(guestSave.success).toBe(false);
 
     mockGetUser.mockResolvedValue({ data: { user: { id: 'regular-user-1' } } });
     mockUserFindUnique.mockResolvedValue({ role: 'client' });
-    const regSave = await saveFreeToolResult({ toolId: 'fss-9', answers: Array(9).fill(4), locale: 'ru' });
+    const regSave = await saveFreeToolResult({ toolId: 'fatigue-recovery-demo', answers: Array(9).fill(4), locale: 'ru' });
     expect(regSave.success).toBe(false);
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('recomputes score on server, stores zero individual answers, and enforces IDOR on delete', async () => {
     const res = await saveFreeToolResult({
-      toolId: 'fss-9',
+      toolId: 'fatigue-recovery-demo',
       answers: [1, 2, 3, 4, 5, 6, 7, 1, 2],
       locale: 'ru',
     });
@@ -91,7 +91,7 @@ describe('DEV-TOOLS-001 — Server Actions (Gate, Anti-Tampering, Minimization, 
     expect(data.raw_data.metrics.mean).toBeCloseTo(31 / 9, 10);
 
     mockDeleteMany.mockResolvedValueOnce({ count: 0 });
-    const idorDel = await deleteFreeToolResult('fss-9', 'foreign-id', 'ru');
+    const idorDel = await deleteFreeToolResult('fatigue-recovery-demo', 'foreign-id', 'ru');
     expect(idorDel.success).toBe(false);
     if (!idorDel.success) expect(idorDel.code).toBe('FORBIDDEN_OR_NOT_FOUND');
   });
