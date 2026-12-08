@@ -35,6 +35,9 @@ describe('DEV-TOOLS-001 — Server Actions (Gate, Anti-Tampering, Minimization, 
     process.env.VERCEL_ENV = 'preview';
     process.env.ENABLE_TOOL_FSS_PREVIEW = 'true';
     process.env.ENABLE_FREE_TOOLS_SYNTHETIC_PERSIST = 'true';
+    process.env.ISOLATED_STAGING_DB = 'true';
+    process.env.EXPECTED_STAGING_SUPABASE_REF = 'stagingref12345';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://stagingref12345.supabase.co';
     mockGetUser.mockResolvedValue({ data: { user: { id: 'admin-user-1' } } });
     mockUserFindUnique.mockResolvedValue({ role: 'admin' });
     mockFindMany.mockResolvedValue([]);

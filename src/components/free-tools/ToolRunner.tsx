@@ -106,6 +106,7 @@ export default function ToolRunner({
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState<ToolScoreResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingLockRef = useRef(false);
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [pendingNonce, setPendingNonce] = useState<string | null>(null);
   const [savedConfirmed, setSavedConfirmed] = useState(false);
@@ -211,28 +212,33 @@ export default function ToolRunner({
   };
 
   const save = async () => {
-    if (!consentAccepted) return;
+    if (!consentAccepted || savingLockRef.current) return;
+    savingLockRef.current = true;
     setSaving(true);
     setFeedback(null);
     const nonce = pendingNonce || createDraftNonce();
-    // Only answers + explicit consent + nonce are sent; server recomputes score.
-    const res = await saveFreeToolResult({
-      toolId: def.toolId,
-      answers,
-      locale,
-      consentAccepted: true,
-      submissionNonce: nonce,
-    });
-    setSaving(false);
-    if (res.success) {
-      clearPendingToolDraft();
-      setPendingNonce(null);
-      setSavedConfirmed(true);
-      trackFreeToolsEvent('tool_save', trackParams);
-      setFeedback({ type: 'ok', text: t.saved });
-      void loadHistory();
-    } else {
-      setFeedback({ type: 'err', text: res.error });
+    try {
+      // Only answers + explicit consent + nonce are sent; server recomputes score.
+      const res = await saveFreeToolResult({
+        toolId: def.toolId,
+        answers,
+        locale,
+        consentAccepted: true,
+        submissionNonce: nonce,
+      });
+      if (res.success) {
+        clearPendingToolDraft();
+        setPendingNonce(null);
+        setSavedConfirmed(true);
+        trackFreeToolsEvent('tool_save', trackParams);
+        setFeedback({ type: 'ok', text: t.saved });
+        void loadHistory();
+      } else {
+        setFeedback({ type: 'err', text: res.error });
+      }
+    } finally {
+      savingLockRef.current = false;
+      setSaving(false);
     }
   };
 

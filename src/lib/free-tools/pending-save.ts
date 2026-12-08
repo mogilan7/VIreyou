@@ -17,6 +17,8 @@ export interface PendingToolDraft {
   answers: number[];
   nonce: string;
   createdAtMs: number;
+  /** Bound to 'anon' when created by guest, or specific userId if created while signed in. */
+  ownerKey: string;
 }
 
 export function createDraftNonce(): string {
@@ -26,11 +28,14 @@ export function createDraftNonce(): string {
   return `n-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function savePendingToolDraft(draft: Omit<PendingToolDraft, 'nonce' | 'createdAtMs'>): PendingToolDraft | null {
+export function savePendingToolDraft(
+  draft: Omit<PendingToolDraft, 'nonce' | 'createdAtMs' | 'ownerKey'> & { ownerKey?: string }
+): PendingToolDraft | null {
   if (typeof window === 'undefined') return null;
   try {
     const full: PendingToolDraft = {
       ...draft,
+      ownerKey: draft.ownerKey || 'anon',
       nonce: createDraftNonce(),
       createdAtMs: Date.now(),
     };
@@ -43,7 +48,8 @@ export function savePendingToolDraft(draft: Omit<PendingToolDraft, 'nonce' | 'cr
 
 export function readPendingToolDraft(
   expectedToolId: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  currentOwnerKey?: string
 ): PendingToolDraft | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -56,6 +62,16 @@ export function readPendingToolDraft(
       !Array.isArray(parsed.answers) ||
       typeof parsed.nonce !== 'string' ||
       typeof parsed.createdAtMs !== 'number'
+    ) {
+      clearPendingToolDraft();
+      return null;
+    }
+    // Account switch protection: if draft belonged to a different authenticated user, clear it.
+    if (
+      currentOwnerKey &&
+      parsed.ownerKey &&
+      parsed.ownerKey !== 'anon' &&
+      parsed.ownerKey !== currentOwnerKey
     ) {
       clearPendingToolDraft();
       return null;

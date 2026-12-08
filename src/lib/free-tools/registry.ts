@@ -336,3 +336,60 @@ export function getToolById(toolId: string): FreeToolDefinition | null {
 export function getCategory(id: ToolCategoryId): ToolCategoryDefinition | null {
   return TOOL_CATEGORIES.find((c) => c.id === id) || null;
 }
+
+/**
+ * DEV-TOOLS-004 (§6) — Pure contract-swap helper for activating official FSS-9 once
+ * licensing, clinical review, and approved RU/EN texts are confirmed by the owner.
+ * Zero UI or backend code needs to be rewritten.
+ */
+export function createApprovedFss9Definition(params: {
+  ruItems: string[];
+  enItems: string[];
+  licenseReference: string;
+  ruLanguageVersion: string;
+  enLanguageVersion: string;
+  interpretationContractVersion?: string;
+  enableThresholdForPublic?: boolean;
+}): FreeToolDefinition {
+  if (params.ruItems.length !== 9 || params.enItems.length !== 9) {
+    throw new Error('FSS-9 requires exactly 9 RU and 9 EN items');
+  }
+  return {
+    ...FSS9_VALIDATED_CONTRACT,
+    interpretation: {
+      ...FSS9_VALIDATED_CONTRACT.interpretation,
+      policy: 'approved',
+      approvalStatus: 'APPROVED',
+      contractVersion: params.interpretationContractVersion || 'fss-9-interp-approved-v1',
+      researchThreshold: FSS9_VALIDATED_CONTRACT.interpretation.researchThreshold
+        ? {
+            ...FSS9_VALIDATED_CONTRACT.interpretation.researchThreshold,
+            enabledForGeneralPublic: Boolean(params.enableThresholdForPublic),
+          }
+        : undefined,
+    },
+    release: {
+      licenseStatus: 'CONFIRMED',
+      methodVersionApproved: true,
+      scientificReviewStatus: 'APPROVED',
+      clinicalReviewStatus: 'APPROVED',
+      publicationApprovalStatus: 'AUTHORIZED',
+    },
+    adaptations: {
+      ru: {
+        ...FSS9_VALIDATED_CONTRACT.adaptations.ru,
+        languageVersion: params.ruLanguageVersion,
+        languageRightsStatus: 'CONFIRMED',
+        licenseReference: params.licenseReference,
+        items: params.ruItems,
+      },
+      en: {
+        ...FSS9_VALIDATED_CONTRACT.adaptations.en,
+        languageVersion: params.enLanguageVersion,
+        languageRightsStatus: 'CONFIRMED',
+        licenseReference: params.licenseReference,
+        items: params.enItems,
+      },
+    },
+  };
+}

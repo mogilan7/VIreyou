@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { FREE_TOOLS, getToolById } from '@/lib/free-tools/registry';
 import { evaluatePublicationGate } from '@/lib/free-tools/publication-gate';
+import { evaluateStagingDbIsolation } from '@/lib/free-tools/staging-guard';
 import { resolveToolViewer } from '@/lib/free-tools/viewer';
 import { scoreTool } from '@/lib/free-tools/scoring';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale } from '@/lib/free-tools/types';
@@ -114,6 +115,22 @@ export async function saveFreeToolResult(input: {
   const auth = await authorize(input.toolId, locale);
   if (!auth.ok) return { success: false, code: auth.code, error: auth.error };
   const { def, userId } = auth;
+
+  // Fail-closed: synthetic persistence requires verified isolated staging DB (DEV-INFRA-001)
+  if (def.isSynthetic) {
+    const stagingCheck = evaluateStagingDbIsolation();
+    if (!stagingCheck.safe) {
+      return {
+        success: false,
+        code: stagingCheck.reason,
+        error: msg(
+          locale,
+          'Сохранение тестовых данных заблокировано: не подтверждена изолированная staging-БД.',
+          'Test persistence blocked: isolated staging DB is not verified.'
+        ),
+      };
+    }
+  }
 
   const calc = scoreTool(def, input.answers);
   if (!calc.ok) {

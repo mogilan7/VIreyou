@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { FSS9_VALIDATED_CONTRACT } from '../registry';
+import { createApprovedFss9Definition, FSS9_VALIDATED_CONTRACT } from '../registry';
 import { evaluatePublicationGate } from '../publication-gate';
+import { evaluateStagingDbIsolation } from '../staging-guard';
 import { evaluatePreventiveContext } from '../preventive';
 import {
   clearPendingToolDraft,
@@ -45,6 +46,9 @@ describe('DEV-TOOLS-004 — FSS-9 Contract, Preventive Block, Secure Handoff & C
     process.env.VERCEL_ENV = 'preview';
     process.env.ENABLE_TOOL_FSS_PREVIEW = 'true';
     process.env.ENABLE_FREE_TOOLS_SYNTHETIC_PERSIST = 'true';
+    process.env.ISOLATED_STAGING_DB = 'true';
+    process.env.EXPECTED_STAGING_SUPABASE_REF = 'stagingref12345';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://stagingref12345.supabase.co';
     mockGetUser.mockResolvedValue({ data: { user: { id: 'admin-1' } } });
     mockUserFindUnique.mockResolvedValue({ role: 'admin' });
     mockFindMany.mockResolvedValue([]);
@@ -177,6 +181,74 @@ describe('DEV-TOOLS-004 — FSS-9 Contract, Preventive Block, Secure Handoff & C
     expect(replay.success).toBe(true);
     if (replay.success) expect(replay.deduplicated).toBe(true);
     expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('DEV-INFRA-001: fail-closed staging DB guard blocks prod, missing flag, and mismatched Supabase ref', () => {
+    expect(
+      evaluateStagingDbIsolation({
+        vercelEnv: 'production',
+        isolatedFlag: 'true',
+        expectedRef: 'stagingref12345',
+        supabaseUrl: 'https://stagingref12345.supabase.co',
+      })
+    ).toEqual({ safe: false, reason: 'DENIED_PRODUCTION' });
+
+    expect(
+      evaluateStagingDbIsolation({
+        vercelEnv: 'preview',
+        isolatedFlag: undefined,
+        expectedRef: 'stagingref12345',
+        supabaseUrl: 'https://stagingref12345.supabase.co',
+      })
+    ).toEqual({ safe: false, reason: 'MISSING_ISOLATED_STAGING_FLAG' });
+
+    expect(
+      evaluateStagingDbIsolation({
+        vercelEnv: 'preview',
+        isolatedFlag: 'true',
+        expectedRef: 'stagingref12345',
+        supabaseUrl: 'https://productionref99.supabase.co',
+      })
+    ).toEqual({ safe: false, reason: 'STAGING_REF_MISMATCH' });
+
+    expect(
+      evaluateStagingDbIsolation({
+        vercelEnv: 'preview',
+        isolatedFlag: 'true',
+        expectedRef: 'stagingref12345',
+        supabaseUrl: 'https://stagingref12345.supabase.co',
+      })
+    ).toEqual({ safe: true, stagingRef: 'stagingref12345' });
+  });
+
+  it('clears pending draft on account switch & supports contract-swap FSS-9 activation helper', () => {
+    const store = new Map<string, string>();
+    (globalThis as any).window = {
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    };
+    savePendingToolDraft({
+      toolId: 'fatigue-recovery-demo',
+      slug: 'fatigue',
+      locale: 'ru',
+      answers: Array(9).fill(4),
+      ownerKey: 'user-A',
+    });
+    expect(readPendingToolDraft('fatigue-recovery-demo', Date.now(), 'user-B')).toBeNull();
+    expect(store.size).toBe(0);
+    delete (globalThis as any).window;
+
+    const approved = createApprovedFss9Definition({
+      ruItems: Array.from({ length: 9 }, (_, i) => `RU ${i + 1}`),
+      enItems: Array.from({ length: 9 }, (_, i) => `EN ${i + 1}`),
+      licenseReference: 'Mapi-License-123',
+      ruLanguageVersion: 'ru-official-v1',
+      enLanguageVersion: 'en-official-v1',
+    });
+    expect(evaluatePublicationGate({ def: approved, locale: 'ru', userId: null, role: null }).mode).toBe('PUBLIC');
   });
 });
 
