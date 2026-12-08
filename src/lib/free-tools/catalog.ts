@@ -78,3 +78,8 @@ export function isSyntheticPreviewEnvOpen(env?: GateEnv): boolean {
   const e = env ?? currentGateEnv();
   return FREE_TOOLS.some((t) => t.isSynthetic) && evaluateToolFssEnvGate(e).allowed;
 }
+
+export function isOwnerBetaEnvOpen(env?: GateEnv): boolean {
+  const e = env ?? currentGateEnv();
+  return (e.ownerBetaFlag || '').trim().toLowerCase() === 'true';
+}

@@ -4,7 +4,7 @@ import ToolsShell from '@/components/free-tools/ToolsShell';
 import ToolNotice from '@/components/free-tools/ToolNotice';
 import ToolRunner from '@/components/free-tools/ToolRunner';
 import ClosedPreviewNotice from '@/components/free-tools/ClosedPreviewNotice';
-import { isSyntheticPreviewEnvOpen } from '@/lib/free-tools/catalog';
+import { isOwnerBetaEnvOpen, isSyntheticPreviewEnvOpen } from '@/lib/free-tools/catalog';
 import { evaluatePublicationGate } from '@/lib/free-tools/publication-gate';
 import { getToolBySlug } from '@/lib/free-tools/registry';
 import { resolveToolViewer } from '@/lib/free-tools/viewer';
@@ -36,8 +36,10 @@ export default async function ToolPage({ params }: { params: Params }) {
   const gate = evaluatePublicationGate({ def, locale, userId: viewer.userId, role: viewer.role });
 
   if (!gate.allowed) {
-    // Non-synthetic unreleased tools ALWAYS return hard 404; only synthetic tools in protected Preview show closed gate.
-    if (!def.isSynthetic || !isSyntheticPreviewEnvOpen()) notFound();
+    // Non-synthetic unreleased tools ALWAYS return hard 404.
+    if (!def.isSynthetic) notFound();
+    const canShowSignInGate = isSyntheticPreviewEnvOpen() || (isOwnerBetaEnvOpen() && !viewer.userId);
+    if (!canShowSignInGate) notFound();
     return (
       <ToolsShell locale={locale} switchPath={`/tools/${slug}`}>
         <ClosedPreviewNotice locale={locale} signedIn={Boolean(viewer.userId)} />

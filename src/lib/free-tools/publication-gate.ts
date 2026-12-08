@@ -8,16 +8,20 @@ import type { FreeToolDefinition, ToolLocale } from './types';
  *
  * Modes:
  *   PUBLIC               — fully released tool; anyone can use; saving needs a (free) account.
+ *   OWNER_BETA           — controlled production beta (DEV-TOOLS-004.2): requires ENABLE_FREE_TOOLS_OWNER_BETA=true
+ *                          AND explicit server-side userId allowlist (never role === 'admin').
  *   SYNTHETIC_FULL       — closed Preview, internal/admin user: full flow (saving only with explicit persist flag).
  *   SYNTHETIC_GUEST_SIM  — closed Preview with ENABLE_FREE_TOOLS_GUEST_SIM=true: guest flow simulation,
  *                          compute-only, NEVER persists. Production is always denied.
  *   DENY
  */
-export type GateMode = 'PUBLIC' | 'SYNTHETIC_FULL' | 'SYNTHETIC_GUEST_SIM' | 'DENY';
+export type GateMode = 'PUBLIC' | 'OWNER_BETA' | 'SYNTHETIC_FULL' | 'SYNTHETIC_GUEST_SIM' | 'DENY';
 
 export interface GateEnv extends ToolFssEnvSnapshot {
   guestSimFlag?: string;
   syntheticPersistFlag?: string;
+  ownerBetaFlag?: string;
+  ownerBetaAllowlist?: string;
 }
 
 export interface GateDecision {
@@ -35,7 +39,19 @@ export function currentGateEnv(): GateEnv {
     enableFlag: process.env.ENABLE_TOOL_FSS_PREVIEW,
     guestSimFlag: process.env.ENABLE_FREE_TOOLS_GUEST_SIM,
     syntheticPersistFlag: process.env.ENABLE_FREE_TOOLS_SYNTHETIC_PERSIST,
+    ownerBetaFlag: process.env.ENABLE_FREE_TOOLS_OWNER_BETA,
+    ownerBetaAllowlist: process.env.FREE_TOOLS_OWNER_BETA_USER_IDS,
   };
+}
+
+export function isOwnerBetaAllowedUser(userId: string, env: GateEnv): boolean {
+  if (!userId) return false;
+  if (isInternalUserId(userId)) return true;
+  const extra = (env.ownerBetaAllowlist || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return extra.includes(userId);
 }
 
 const deny = (...reasons: string[]): GateDecision => ({ allowed: false, mode: 'DENY', canPersist: false, reasons });
@@ -74,8 +90,13 @@ export function evaluatePublicationGate(params: {
   const env = params.env ?? currentGateEnv();
   const userId = (params.userId || '').trim();
 
-  // Synthetic tools: closed Preview only, never public, never production.
+  // Synthetic tools: closed Preview OR explicitly allowlisted Owner Beta (never public, never role-based).
   if (def.isSynthetic) {
+    const ownerBetaOn = (env.ownerBetaFlag || '').trim().toLowerCase() === 'true';
+    if (ownerBetaOn && userId && isOwnerBetaAllowedUser(userId, env)) {
+      return { allowed: true, mode: 'OWNER_BETA', canPersist: true, reasons: [] };
+    }
+
     const envGate = evaluateToolFssEnvGate(env);
     if (!envGate.allowed) return deny(envGate.reason);
 

@@ -30,7 +30,7 @@ function msg(locale: ToolLocale, ru: string, en: string): string {
 async function authorize(
   toolId: unknown,
   locale: ToolLocale
-): Promise<{ ok: true; def: FreeToolDefinition; userId: string } | ({ ok: false } & Fail)> {
+): Promise<{ ok: true; def: FreeToolDefinition; userId: string; mode: string } | ({ ok: false } & Fail)> {
   const def = typeof toolId === 'string' ? getToolById(toolId) : null;
   const viewer = await resolveToolViewer();
   const gate = evaluatePublicationGate({ def, locale, userId: viewer.userId, role: viewer.role });
@@ -59,7 +59,7 @@ async function authorize(
       error: msg(locale, 'Сохранение для этого режима отключено.', 'Saving is disabled for this mode.'),
     };
   }
-  return { ok: true, def, userId: viewer.userId };
+  return { ok: true, def, userId: viewer.userId, mode: gate.mode };
 }
 
 function mapRow(
@@ -114,10 +114,10 @@ export async function saveFreeToolResult(input: {
 
   const auth = await authorize(input.toolId, locale);
   if (!auth.ok) return { success: false, code: auth.code, error: auth.error };
-  const { def, userId } = auth;
+  const { def, userId, mode } = auth;
 
-  // Fail-closed: synthetic persistence requires verified isolated staging DB (DEV-INFRA-001)
-  if (def.isSynthetic) {
+  // Fail-closed: synthetic persistence outside Owner Beta requires verified isolated staging DB (DEV-INFRA-001)
+  if (def.isSynthetic && mode !== 'OWNER_BETA') {
     const stagingCheck = evaluateStagingDbIsolation();
     if (!stagingCheck.safe) {
       return {
@@ -192,6 +192,7 @@ export async function saveFreeToolResult(input: {
     interpretationVersion: def.interpretation.contractVersion || 'none',
     locale,
     isSynthetic: def.isSynthetic,
+    isOwnerBeta: mode === 'OWNER_BETA',
     itemCount: result.itemCount,
     metrics: metricMap,
     consentAcceptedAt: new Date().toISOString(),

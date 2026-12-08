@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { evaluatePublicationGate, unmetPublicRequirements, type GateEnv } from '../publication-gate';
-import { FREE_TOOLS, FSS9_SYNTHETIC } from '../registry';
+import { FREE_TOOLS, FSS9_SYNTHETIC, FSS9_VALIDATED_CONTRACT } from '../registry';
 import {
   getIndexableToolPaths,
   getVisibleCatalog,
@@ -105,6 +105,30 @@ describe('DEV-TOOLS-001.6 — Publication Gate matrix', () => {
     });
     expect(g(def, GUEST, prod, 'ru').allowed).toBe(true);
     expect(g(def, GUEST, prod, 'en').allowed).toBe(false);
+  });
+
+  it('DEV-TOOLS-004.2: Owner Beta in production allows ONLY allowlisted users (never guest, regular, or non-allowlisted admin) and NEVER unlocks FSS-9', () => {
+    const ownerProd: GateEnv = {
+      vercelEnv: 'production',
+      nodeEnv: 'production',
+      ownerBetaFlag: 'true',
+      ownerBetaAllowlist: 'beta-tester-uuid-1',
+    };
+    const otherAdmin = { userId: 'other-admin-999', role: 'admin' };
+    const extraBeta = { userId: 'beta-tester-uuid-1', role: 'client' };
+
+    expect(g(FSS9_SYNTHETIC, GUEST, ownerProd).allowed).toBe(false);
+    expect(g(FSS9_SYNTHETIC, REGULAR, ownerProd).allowed).toBe(false);
+    expect(g(FSS9_SYNTHETIC, otherAdmin, ownerProd).allowed).toBe(false);
+
+    expect(g(FSS9_SYNTHETIC, ADMIN, ownerProd)).toMatchObject({ allowed: true, mode: 'OWNER_BETA', canPersist: true });
+    expect(g(FSS9_SYNTHETIC, extraBeta, ownerProd)).toMatchObject({ allowed: true, mode: 'OWNER_BETA', canPersist: true });
+
+    // Validated FSS-9 remains strictly locked even in Owner Beta
+    expect(g(FSS9_VALIDATED_CONTRACT, ADMIN, ownerProd).allowed).toBe(false);
+
+    // Immediate kill-switch off -> denied
+    expect(g(FSS9_SYNTHETIC, ADMIN, { ...ownerProd, ownerBetaFlag: 'false' }).allowed).toBe(false);
   });
 });
 
