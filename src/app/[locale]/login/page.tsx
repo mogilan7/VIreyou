@@ -41,6 +41,10 @@ export default function LoginPage() {
         if (viewState !== 'forgot_password') {
             formData.append('password', password);
         }
+        const nextParam = searchParams.get('next');
+        if (nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//')) {
+            formData.append('next', nextParam);
+        }
 
         try {
             if (viewState === 'forgot_password') {

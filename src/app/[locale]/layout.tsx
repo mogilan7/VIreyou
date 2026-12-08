@@ -7,6 +7,8 @@ import CookieBanner from "@/components/layout/CookieBanner";
 import AnalyticsTracker from "@/components/layout/AnalyticsTracker";
 import { Analytics } from "@vercel/analytics/next";
 import { TelegramMiniAppAutoLogin } from "@/components/auth/TelegramMiniAppAutoLogin";
+import { ToolsNavProvider } from "@/components/free-tools/ToolsNavContext";
+import { isToolsNavVisible } from "@/lib/free-tools/catalog";
 
 export const maxDuration = 60;
 
@@ -46,6 +48,7 @@ export default async function RootLayout({
 }>) {
   const { locale } = await params;
   const messages = await getMessages();
+  const showToolsNav = isToolsNavVisible();
 
   return (
     <html lang={locale}>
@@ -61,9 +64,11 @@ export default async function RootLayout({
       <body className="antialiased relative">
         <NextIntlClientProvider messages={messages}>
           <TelegramMiniAppAutoLogin locale={locale} />
-          <main className="min-h-screen w-full overflow-x-clip">
-            {children}
-          </main>
+          <ToolsNavProvider visible={showToolsNav}>
+            <main className="min-h-screen w-full overflow-x-clip">
+              {children}
+            </main>
+          </ToolsNavProvider>
           <CookieBanner />
           <AnalyticsTracker />
         </NextIntlClientProvider>

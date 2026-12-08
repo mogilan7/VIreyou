@@ -116,6 +116,7 @@ async function collectAnonymizedContext(userId: string, lang: 'ru' | 'en') {
       SELECT test_type, score, interpretation, created_at
       FROM test_results
       WHERE user_id = $1::uuid
+        AND test_type <> 'tool-fss-synthetic'
       ORDER BY created_at DESC
       LIMIT 10
     `, userId).catch(() => [])

@@ -19,6 +19,8 @@ import {
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/routing";
 import { getServerSubscriptionAccess } from "@/lib/auth/subscription";
+import { getVisibleCatalog } from "@/lib/free-tools/catalog";
+import { resolveToolViewer } from "@/lib/free-tools/viewer";
 
 export default async function DiagnosticsPage({ params }: { params: Promise<{ locale: string }> }) {
     const { locale } = await params;
@@ -29,6 +31,10 @@ export default async function DiagnosticsPage({ params }: { params: Promise<{ lo
     const hasActiveSubscription = access.hasPremiumAccess;
 
     const pricingUrl = "/pricing";
+
+    // DEV-TOOLS-001: link to the free tools section only when the Publication Gate shows at least one tool
+    const toolsViewer = await resolveToolViewer();
+    const showToolsCard = getVisibleCatalog(locale === 'en' ? 'en' : 'ru', toolsViewer).length > 0;
 
     return (
         <div className="bg-brand-bg min-h-screen pt-32 pb-0 flex flex-col">
@@ -56,6 +62,29 @@ export default async function DiagnosticsPage({ params }: { params: Promise<{ lo
                     </h2>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                        {showToolsCard && (
+                            <Link href="/tools" className="block outline-none" data-testid="diagnostics-tools-card">
+                                <div className="bg-white rounded-3xl p-8 border-2 border-dashed border-amber-300 hover:shadow-md transition-shadow relative overflow-hidden group h-full flex flex-col">
+                                    <span className="absolute top-4 right-4 text-[10px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                        {locale === 'en' ? 'Closed preview' : 'Закрытый превью'}
+                                    </span>
+                                    <div className="w-10 h-10 bg-amber-50 rounded-full flex items-center justify-center mb-6">
+                                        <Zap size={18} className="text-amber-600" />
+                                    </div>
+                                    <h3 className="font-bold text-xl text-brand-text mb-3">
+                                        {locale === 'en' ? 'Free scientific tools' : 'Бесплатные научные инструменты'}
+                                    </h3>
+                                    <p className="text-brand-gray text-sm mb-8 leading-relaxed">
+                                        {locale === 'en'
+                                            ? 'Free self-assessment scales. Not a medical diagnosis.'
+                                            : 'Бесплатные шкалы самооценки. Не является медицинским диагнозом.'}
+                                    </p>
+                                    <div className="text-amber-700 text-sm font-bold w-fit flex items-center gap-2 mt-auto">
+                                        {locale === 'en' ? 'Open' : 'Открыть'} <span className="text-lg leading-none">&rarr;</span>
+                                    </div>
+                                </div>
+                            </Link>
+                        )}
                         <Link href="/diagnostics/energy" className="block outline-none">
                             <div className="bg-white rounded-3xl p-8 border border-brand-sage/40 hover:shadow-md transition-shadow relative overflow-hidden group h-full flex flex-col">
                                 <div className="absolute -right-8 -top-8 text-brand-sage/20 group-hover:text-brand-sage transition-colors">

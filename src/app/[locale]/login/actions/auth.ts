@@ -9,6 +9,13 @@ import fs from 'fs';
 
 const logPath = '/tmp/api-debug.log';
 
+function sanitizeNextPath(raw: FormDataEntryValue | null): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('://')) return null;
+    return trimmed;
+}
+
 export async function login(formData: FormData, locale: string) {
     const log = (msg: string) => fs.appendFileSync(logPath, `[${new Date().toISOString()}] AUTH LOGIN: ${msg}\n`);
     const supabase = await createClient()
@@ -19,6 +26,9 @@ export async function login(formData: FormData, locale: string) {
         email: formData.get('email') as string,
         password: formData.get('password') as string,
     }
+    const rawNext = sanitizeNextPath(formData.get('next'));
+    // Strip leading /{locale} for next-intl redirect helper
+    const intlNext = rawNext ? rawNext.replace(/^\/(ru|en)(?=\/|$)/, '') || '/' : '/cabinet/lifestyle';
 
     log(`Attempt for email: ${data.email}`);
     const { error } = await supabase.auth.signInWithPassword(data)
@@ -30,7 +40,7 @@ export async function login(formData: FormData, locale: string) {
     log(`Success`);
 
     revalidatePath('/', 'layout')
-    redirect({ href: '/cabinet/lifestyle', locale })
+    redirect({ href: intlNext, locale })
 }
 
 export async function signup(formData: FormData) {
@@ -61,12 +71,17 @@ export async function signup(formData: FormData) {
         // ignore cookie errors
     }
 
+    const rawNext = sanitizeNextPath(formData.get('next'));
+    const callbackUrl = rawNext
+        ? `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback?next=${encodeURIComponent(rawNext)}`
+        : `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback`;
+
     log(`Attempt for email: ${data.email}`);
     const { error } = await supabase.auth.signUp({
         email: data.email,
         password: data.password,
         options: {
-            emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback`,
+            emailRedirectTo: callbackUrl,
             ...(Object.keys(signupUtmMeta).length > 0 ? { data: signupUtmMeta } : {}),
         }
     })

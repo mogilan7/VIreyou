@@ -42,7 +42,7 @@ async function getAggregatedAnalysisData(userId: string) {
   // 2. Fetch Data
   const [profile, testResults, healthData] = await Promise.all([
     prisma.profiles.findUnique({ where: { id: userId } }),
-    prisma.test_results.findMany({ where: { user_id: userId }, orderBy: { created_at: 'desc' } }),
+    prisma.test_results.findMany({ where: { user_id: userId, test_type: { not: 'tool-fss-synthetic' } }, orderBy: { created_at: 'desc' } }),
     prisma.healthData.findUnique({ where: { user_id: userId } }),
   ]);
 

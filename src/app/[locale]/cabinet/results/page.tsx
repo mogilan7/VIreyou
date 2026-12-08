@@ -28,10 +28,11 @@ export default async function MyResultsPage() {
             .from('test_results')
             .select('*')
             .eq('user_id', userId)
+            .neq('test_type', 'tool-fss-synthetic')
             .order('created_at', { ascending: false });
 
         if (data && data.length > 0) {
-            results = data.filter((r: any) => r.test_type !== 'ai-recommendation');
+            results = data.filter((r: any) => r.test_type !== 'ai-recommendation' && r.test_type !== 'tool-fss-synthetic');
         } else if (isDemo) {
 
             // Synchronized demo data fallback from page.tsx
