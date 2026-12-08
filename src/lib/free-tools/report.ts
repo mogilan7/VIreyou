@@ -69,12 +69,20 @@ export function resolveScientificInterpretation(
   }
 
   if (bands.length === 0 && def.interpretation.baseSummary) {
+    const sumMetric = result.metrics.find((x) => x.key === 'sum') || result.metrics[0];
+    const meanMetric = result.metrics.find((x) => x.key === 'mean');
+    const sDisplay = sumMetric ? formatToolNumber(sumMetric.value, 0, locale) : '';
+    const mDisplay = meanMetric ? formatToolNumber(meanMetric.value, 2, locale) : '';
+    const summary = def.interpretation.baseSummary[locale]
+      .replace(/\[S\]/g, sDisplay)
+      .replace(/\[M\]/g, mDisplay);
+
     return {
       approved: true,
       contractVersion: def.interpretation.contractVersion || def.instrumentVersion,
       bandId: 'descriptive',
       label: ru ? 'Научно обоснованная интерпретация' : 'Science-based interpretation',
-      summary: def.interpretation.baseSummary[locale],
+      summary,
     };
   }
 

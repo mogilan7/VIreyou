@@ -5,7 +5,35 @@ import type { FreeToolDefinition, MetricDefinition, ScoreDirection, ToolLocale }
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type DynamicsTone = 'favorable' | 'unfavorable' | 'neutral';
-export type DynamicsScenario = 'empty' | 'single' | 'decreased' | 'increased' | 'unchanged' | 'mixed';
+export type DynamicsScenario = 'empty' | 'single' | 'decreased' | 'increased' | 'unchanged';
+
+export interface SeriesComparabilityResult {
+  comparable: boolean;
+  code: 'COMPARABLE' | 'NOT_COMPARABLE';
+  message: string | null;
+}
+
+export function checkSeriesComparability(
+  a: Pick<HistorySeries, 'toolId' | 'instrumentVersion' | 'languageVersion'>,
+  b: Pick<HistorySeries, 'toolId' | 'instrumentVersion' | 'languageVersion'>,
+  locale: ToolLocale
+): SeriesComparabilityResult {
+  const comparable =
+    a.toolId === b.toolId &&
+    a.instrumentVersion === b.instrumentVersion &&
+    a.languageVersion === b.languageVersion;
+  if (comparable) {
+    return { comparable: true, code: 'COMPARABLE', message: null };
+  }
+  return {
+    comparable: false,
+    code: 'NOT_COMPARABLE',
+    message:
+      locale === 'ru'
+        ? 'Версия, язык или способ заполнения отличаются. Прямое сравнение не выполняется.'
+        : 'The version, language or administration mode differs. A direct comparison is not made.',
+  };
+}
 
 export interface DynamicsChartPoint {
   id: string;
@@ -24,6 +52,7 @@ export interface SeriesDynamicsAnalysis {
   instrumentVersion: string;
   languageVersion: string;
   scenario: DynamicsScenario;
+  isMixed: boolean;
   tone: DynamicsTone;
   direction: ScoreDirection;
   pointCount: number;
@@ -46,6 +75,7 @@ export interface SeriesDynamicsAnalysis {
   badgeLabel: string;
   headline: string;
   narrative: string;
+  mixedNote: string | null;
   shortIntervalNote: string | null;
   disclaimer: string;
   points: DynamicsChartPoint[];
@@ -54,16 +84,6 @@ export interface SeriesDynamicsAnalysis {
 
 export function getScoreDirection(def: FreeToolDefinition): ScoreDirection {
   return def.scoring.scoreDirection ?? 'neutral';
-}
-
-export function pluralizePointsRu(n: number): string {
-  const abs = Math.abs(Math.round(n));
-  const mod100 = abs % 100;
-  const mod10 = abs % 10;
-  if (mod100 >= 11 && mod100 <= 19) return 'баллов';
-  if (mod10 === 1) return 'балл';
-  if (mod10 >= 2 && mod10 <= 4) return 'балла';
-  return 'баллов';
 }
 
 function getDateKey(ts: number, timeZone?: string): string {
@@ -112,10 +132,7 @@ export function formatChartPointLabels(
   return { axisLabel, fullDateTimeLabel };
 }
 
-function resolveTone(
-  change: number,
-  direction: ScoreDirection
-): DynamicsTone {
+function resolveTone(change: number, direction: ScoreDirection): DynamicsTone {
   if (change === 0 || direction === 'neutral') return 'neutral';
   if (direction === 'lower_is_better') return change < 0 ? 'favorable' : 'unfavorable';
   return change > 0 ? 'favorable' : 'unfavorable';
@@ -155,9 +172,10 @@ export function analyzeSeriesDynamics(
     def.scoring.scaleAxisLabels?.low[locale] ??
     (ru ? 'Более низкое значение' : 'Lower score');
 
+  // TOOL-FSS.03-v1.0 §6 COMMON
   const disclaimer = ru
-    ? 'Изменение балла отражает динамику вашей самооценки внутри одной версии методики и само по себе не доказывает клинического улучшения или ухудшения здоровья.'
-    : 'Score changes reflect self-reported dynamics within the same instrument version and do not by themselves prove clinical improvement or deterioration.';
+    ? 'Изменение балла само по себе не доказывает клинически значимого улучшения или ухудшения здоровья.'
+    : 'A change in score does not, by itself, establish clinically meaningful improvement or deterioration in health.';
 
   const rawPoints = (series?.points ?? [])
     .filter((p) => typeof p.values[primaryMetric.key] === 'number')
@@ -228,6 +246,7 @@ export function analyzeSeriesDynamics(
       instrumentVersion: series?.instrumentVersion ?? def.instrumentVersion,
       languageVersion: series?.languageVersion ?? def.adaptations[locale].languageVersion,
       scenario: 'empty',
+      isMixed: false,
       tone: 'neutral',
       direction,
       pointCount: 0,
@@ -252,6 +271,7 @@ export function analyzeSeriesDynamics(
       narrative: ru
         ? 'Сохраните результат после прохождения опросника, чтобы видеть динамику.'
         : 'Save a result after completing the questionnaire to track changes over time.',
+      mixedNote: null,
       shortIntervalNote: null,
       disclaimer,
       points: [],
@@ -266,6 +286,7 @@ export function analyzeSeriesDynamics(
       instrumentVersion: series?.instrumentVersion ?? def.instrumentVersion,
       languageVersion: series?.languageVersion ?? def.adaptations[locale].languageVersion,
       scenario: 'single',
+      isMixed: false,
       tone: 'neutral',
       direction,
       pointCount: 1,
@@ -285,11 +306,13 @@ export function analyzeSeriesDynamics(
       deltaFromPreviousDisplay: null,
       deltaFromFirst: null,
       deltaFromFirstDisplay: null,
-      badgeLabel: ru ? 'Начальная точка' : 'Baseline',
+      badgeLabel: ru ? 'Первая оценка' : 'First assessment',
       headline: ru ? 'Зафиксировано первое измерение' : 'First measurement recorded',
+      // TOOL-FSS.03-v1.0 §6 FIRST
       narrative: ru
-        ? `Начальный суммарный показатель: ${first.displayValue}${first.secondaryDisplay ? ` (средний — ${first.secondaryDisplay})` : ''}. После второго прохождения здесь появится сравнение и линия динамики.`
-        : `Initial total score: ${first.displayValue}${first.secondaryDisplay ? ` (mean — ${first.secondaryDisplay})` : ''}. Comparison and trend line will appear after your second check.`,
+        ? 'Это ваша первая оценка. Она может стать отправной точкой для дальнейших наблюдений.'
+        : 'This is your first assessment. It can serve as a starting point for future observations.',
+      mixedNote: null,
       shortIntervalNote: null,
       disclaimer,
       points,
@@ -302,17 +325,16 @@ export function analyzeSeriesDynamics(
   const latest = points[points.length - 1];
   const deltaFromPrevious = Number((latest.value - prev.value).toFixed(primaryMetric.decimals));
   const deltaFromFirst = Number((latest.value - first.value).toFixed(primaryMetric.decimals));
-  const recallPeriod = def.adaptations[locale].recallPeriod;
-  const sameDayLatest = getDateKey(latest.timestamp, timeZone) === getDateKey(prev.timestamp, timeZone);
-  const isShortInterval = sameDayLatest || latest.timestamp - prev.timestamp < SEVEN_DAYS_MS;
+  const isShortInterval = latest.timestamp - prev.timestamp < SEVEN_DAYS_MS;
 
+  // TOOL-FSS.03-v1.0 §6 SHORT_INTERVAL
   const shortIntervalNote = isShortInterval
     ? ru
-      ? `Повторное прохождение выполнено в короткий срок относительно периода оценки методики («${recallPeriod}»). Краткосрочное изменение ответов не следует трактовать как улучшение или ухудшение состояния здоровья.`
-      : `This repeat check was completed within a short interval relative to the instrument's recall period ("${recallPeriod}"). Short-term changes in answers should not be interpreted as health improvement or deterioration.`
+      ? 'Между оценками прошло менее семи дней, поэтому периоды оценки перекрываются.'
+      : 'Less than seven days have elapsed between assessments, so the recall periods overlap.'
     : null;
 
-  // Detect mixed multi-point trajectory (both upward and downward consecutive steps).
+  // TOOL-FSS.03-v1.0 §6 MIXED: additional comment when >=3 comparable points have both positive and negative deltas (ignoring zeros)
   let hasPositiveStep = false;
   let hasNegativeStep = false;
   for (let i = 1; i < points.length; i += 1) {
@@ -321,66 +343,36 @@ export function analyzeSeriesDynamics(
     if (step < 0) hasNegativeStep = true;
   }
   const isMixed = points.length >= 3 && hasPositiveStep && hasNegativeStep;
+  const mixedNote = isMixed
+    ? ru
+      ? 'В истории оценок есть как повышения, так и снижения балла. Однозначное направление изменений не установлено.'
+      : 'Your score history includes both increases and decreases. No consistent direction of change has been established.'
+    : null;
 
-  let scenario: DynamicsScenario;
-  if (isMixed) {
-    scenario = 'mixed';
-  } else if (deltaFromPrevious < 0) {
-    scenario = 'decreased';
-  } else if (deltaFromPrevious > 0) {
-    scenario = 'increased';
-  } else {
-    scenario = 'unchanged';
-  }
+  const scenario: DynamicsScenario =
+    deltaFromPrevious < 0 ? 'decreased' : deltaFromPrevious > 0 ? 'increased' : 'unchanged';
 
-  // HISTORY-R02: Mixed trajectory is always neutral color.
-  const tone: DynamicsTone =
-    scenario === 'mixed' ? 'neutral' : resolveTone(deltaFromPrevious, direction);
+  // HISTORY-R02: Mixed trajectory is neutral color.
+  const tone: DynamicsTone = isMixed ? 'neutral' : resolveTone(deltaFromPrevious, direction);
 
   const fatigue = isFatigueTool(def);
   let badgeLabel: string;
   let headline: string;
   let narrative: string;
 
-  const secClause = (a: DynamicsChartPoint, b: DynamicsChartPoint, verbRu: string, verbEn: string) => {
-    if (!a.secondaryDisplay || !b.secondaryDisplay) return '';
-    return ru
-      ? ` Средний показатель ${verbRu} с ${a.secondaryDisplay} до ${b.secondaryDisplay}.`
-      : ` Mean score ${verbEn} from ${a.secondaryDisplay} to ${b.secondaryDisplay}.`;
-  };
-
-  if (scenario === 'mixed') {
-    badgeLabel = ru ? 'Разнонаправленно' : 'Mixed trend';
-    headline = ru ? 'Разнонаправленная динамика показателей' : 'Mixed score trajectory';
-    const overallAbs = Math.abs(deltaFromFirst);
-    const overallDirRu = deltaFromFirst < 0 ? `снизился на ${formatToolNumber(overallAbs, primaryMetric.decimals, locale)} ${pluralizePointsRu(overallAbs)}` : deltaFromFirst > 0 ? `вырос на ${formatToolNumber(overallAbs, primaryMetric.decimals, locale)} ${pluralizePointsRu(overallAbs)}` : 'вернулся к исходному уровню';
-    const overallDirEn = deltaFromFirst < 0 ? `decreased by ${formatToolNumber(overallAbs, primaryMetric.decimals, locale)} points` : deltaFromFirst > 0 ? `increased by ${formatToolNumber(overallAbs, primaryMetric.decimals, locale)} points` : 'returned to baseline';
-    const prevAbs = Math.abs(deltaFromPrevious);
-    const prevDirRu = deltaFromPrevious < 0 ? `снизился на ${formatToolNumber(prevAbs, primaryMetric.decimals, locale)}` : deltaFromPrevious > 0 ? `вырос на ${formatToolNumber(prevAbs, primaryMetric.decimals, locale)}` : 'не изменился';
-    const prevDirEn = deltaFromPrevious < 0 ? `decreased by ${formatToolNumber(prevAbs, primaryMetric.decimals, locale)}` : deltaFromPrevious > 0 ? `increased by ${formatToolNumber(prevAbs, primaryMetric.decimals, locale)}` : 'remained unchanged';
-
-    narrative = ru
-      ? `За ${points.length} измерения значения менялись в разные стороны: по сравнению с первым замером суммарный показатель ${overallDirRu} (с ${first.displayValue} до ${latest.displayValue}), а относительно предыдущего — ${prevDirRu} (с ${prev.displayValue} до ${latest.displayValue}).`
-      : `Across ${points.length} measurements, scores moved in both directions: compared with your first check, total score ${overallDirEn} (from ${first.displayValue} to ${latest.displayValue}), while since the previous check it ${prevDirEn} (from ${prev.displayValue} to ${latest.displayValue}).`;
-  } else if (scenario === 'unchanged') {
-    badgeLabel = ru ? 'Без изменений' : 'Unchanged';
+  if (scenario === 'unchanged') {
+    badgeLabel = isMixed ? (ru ? 'Разнонаправленно' : 'Mixed trend') : (ru ? 'Без изменений' : 'Unchanged');
     headline = ru ? 'Показатель без изменений' : 'Score unchanged';
-    const vsFirstNoteRu =
-      points.length >= 3 && deltaFromFirst !== 0
-        ? ` По сравнению с первым измерением суммарный показатель ${deltaFromFirst < 0 ? 'снизился' : 'вырос'} на ${formatToolNumber(Math.abs(deltaFromFirst), primaryMetric.decimals, locale)} ${pluralizePointsRu(Math.abs(deltaFromFirst))} (с ${first.displayValue} до ${latest.displayValue}).`
-        : '';
-    const vsFirstNoteEn =
-      points.length >= 3 && deltaFromFirst !== 0
-        ? ` Compared with your first check, total score ${deltaFromFirst < 0 ? 'decreased' : 'increased'} by ${formatToolNumber(Math.abs(deltaFromFirst), primaryMetric.decimals, locale)} points (from ${first.displayValue} to ${latest.displayValue}).`
-        : '';
+    // TOOL-FSS.03-v1.0 §6 SAME
     narrative = ru
-      ? `Относительно предыдущего измерения суммарный показатель остался на уровне ${latest.displayValue}${latest.secondaryDisplay ? ` (средний показатель — ${latest.secondaryDisplay})` : ''}.${vsFirstNoteRu}`
-      : `Compared with the previous check, total score remained at ${latest.displayValue}${latest.secondaryDisplay ? ` (mean score — ${latest.secondaryDisplay})` : ''}.${vsFirstNoteEn}`;
+      ? 'Суммарный балл не изменился. Это не означает, что все симптомы остались прежними.'
+      : 'Your total score is unchanged. This does not mean that all symptoms remained the same.';
   } else if (scenario === 'decreased') {
     const absDelta = Math.abs(deltaFromPrevious);
     const absStr = formatToolNumber(absDelta, primaryMetric.decimals, locale);
-    badgeLabel =
-      tone === 'favorable'
+    badgeLabel = isMixed
+      ? ru ? 'Разнонаправленно' : 'Mixed trend'
+      : tone === 'favorable'
         ? ru ? 'Благоприятное направление' : 'Favorable direction'
         : tone === 'unfavorable'
           ? ru ? 'Неблагоприятное направление' : 'Unfavorable direction'
@@ -389,22 +381,16 @@ export function analyzeSeriesDynamics(
       fatigue && direction === 'lower_is_better'
         ? ru ? 'Меньшая выраженность усталости по самооценке' : 'Lower self-reported fatigue'
         : ru ? 'Снижение показателя по самооценке' : 'Lower self-reported score';
-    const vsFirstNoteRu =
-      points.length >= 3
-        ? ` По сравнению с первым измерением показатель изменился с ${first.displayValue} до ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
-        : '';
-    const vsFirstNoteEn =
-      points.length >= 3
-        ? ` Compared with your first check, the score changed from ${first.displayValue} to ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
-        : '';
+    // TOOL-FSS.03-v1.0 §6 DOWN
     narrative = ru
-      ? `Суммарный показатель снизился на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}${vsFirstNoteRu}`
-      : `Total score decreased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}${vsFirstNoteEn}`;
+      ? `Ваш балл снизился на ${absStr} по сравнению с предыдущей оценкой. По вашим ответам усталость была менее выраженной.`
+      : `Your score decreased by ${absStr} compared with your previous assessment. Your responses indicate less fatigue.`;
   } else {
     const absDelta = Math.abs(deltaFromPrevious);
     const absStr = formatToolNumber(absDelta, primaryMetric.decimals, locale);
-    badgeLabel =
-      tone === 'favorable'
+    badgeLabel = isMixed
+      ? ru ? 'Разнонаправленно' : 'Mixed trend'
+      : tone === 'favorable'
         ? ru ? 'Благоприятное направление' : 'Favorable direction'
         : tone === 'unfavorable'
           ? ru ? 'Неблагоприятное направление' : 'Unfavorable direction'
@@ -413,17 +399,10 @@ export function analyzeSeriesDynamics(
       fatigue && direction === 'lower_is_better'
         ? ru ? 'Более выраженная усталость по самооценке' : 'Higher self-reported fatigue'
         : ru ? 'Повышение показателя по самооценке' : 'Higher self-reported score';
-    const vsFirstNoteRu =
-      points.length >= 3
-        ? ` По сравнению с первым измерением показатель изменился с ${first.displayValue} до ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
-        : '';
-    const vsFirstNoteEn =
-      points.length >= 3
-        ? ` Compared with your first check, the score changed from ${first.displayValue} to ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
-        : '';
+    // TOOL-FSS.03-v1.0 §6 UP
     narrative = ru
-      ? `Суммарный показатель вырос на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}${vsFirstNoteRu}`
-      : `Total score increased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}${vsFirstNoteEn}`;
+      ? `Ваш балл повысился на ${absStr}. По вашим ответам усталость была более выраженной.`
+      : `Your score increased by ${absStr}. Your responses indicate greater fatigue.`;
   }
 
   return {
@@ -431,6 +410,7 @@ export function analyzeSeriesDynamics(
     instrumentVersion: series?.instrumentVersion ?? def.instrumentVersion,
     languageVersion: series?.languageVersion ?? def.adaptations[locale].languageVersion,
     scenario,
+    isMixed,
     tone,
     direction,
     pointCount: points.length,
@@ -453,10 +433,10 @@ export function analyzeSeriesDynamics(
     badgeLabel,
     headline,
     narrative,
+    mixedNote,
     shortIntervalNote,
     disclaimer,
     points,
     xDomain,
   };
 }
-

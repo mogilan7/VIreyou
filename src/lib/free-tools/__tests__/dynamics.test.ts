@@ -44,7 +44,7 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     expect(ru.tone).toBe('favorable');
     expect(ru.headline).toBe('Меньшая выраженность усталости по самооценке');
     expect(ru.narrative).toBe(
-      'Суммарный показатель снизился на 9 баллов, с 38 до 29. Средний показатель снизился с 4,22 до 3,22.'
+      'Ваш балл снизился на 9 по сравнению с предыдущей оценкой. По вашим ответам усталость была менее выраженной.'
     );
     expect(ru.deltaFromPrevious).toBe(-9);
     expect(ru.deltaFromPreviousDisplay).toBe('−9');
@@ -55,8 +55,9 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     expect(en.scenario).toBe('decreased');
     expect(en.tone).toBe('favorable');
     expect(en.headline).toBe('Lower self-reported fatigue');
-    expect(en.narrative).toContain('Total score decreased by 9 points, from 38 to 29.');
-    expect(en.narrative).toContain('Mean score decreased from 4.22 to 3.22.');
+    expect(en.narrative).toBe(
+      'Your score decreased by 9 compared with your previous assessment. Your responses indicate less fatigue.'
+    );
   });
 
   it('R08: 29 -> 38 produces unfavorable higher-fatigue text', () => {
@@ -68,7 +69,9 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     expect(res.scenario).toBe('increased');
     expect(res.tone).toBe('unfavorable');
     expect(res.headline).toBe('Более выраженная усталость по самооценке');
-    expect(res.narrative).toContain('вырос на 9 баллов, с 29 до 38');
+    expect(res.narrative).toBe(
+      'Ваш балл повысился на 9. По вашим ответам усталость была более выраженной.'
+    );
     expect(res.deltaFromPreviousDisplay).toBe('+9');
   });
 
@@ -91,11 +94,14 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
       makePoint('p3', 35, '2026-11-25T10:00:00Z'),
     ]);
     const res = analyzeSeriesDynamics(FATIGUE_RECOVERY_DEMO, series, 'ru', { timeZone: 'UTC' });
-    expect(res.scenario).toBe('mixed');
+    expect(res.scenario).toBe('increased');
+    expect(res.isMixed).toBe(true);
     expect(res.tone).toBe('neutral'); // HISTORY-R02: mixed trajectory is always neutral
     expect(res.deltaFromFirstDisplay).toBe('−3');
     expect(res.deltaFromPreviousDisplay).toBe('+6');
-    expect(res.narrative).toContain('менялись в разные стороны');
+    expect(res.mixedNote).toBe(
+      'В истории оценок есть как повышения, так и снижения балла. Однозначное направление изменений не установлено.'
+    );
   });
 
   it('R08: single measurement and empty history', () => {
@@ -119,8 +125,9 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     const res = analyzeSeriesDynamics(FATIGUE_RECOVERY_DEMO, series, 'ru', { timeZone: 'UTC' });
     expect(res.hasSameDayPoints).toBe(true);
     expect(res.isShortInterval).toBe(true);
-    expect(res.shortIntervalNote).toContain('периода оценки методики');
-    expect(res.shortIntervalNote).not.toContain('24');
+    expect(res.shortIntervalNote).toBe(
+      'Между оценками прошло менее семи дней, поэтому периоды оценки перекрываются.'
+    );
     expect(res.points[0].axisLabel).toContain('09:15');
     expect(res.points[1].axisLabel).toContain('18:45');
   });

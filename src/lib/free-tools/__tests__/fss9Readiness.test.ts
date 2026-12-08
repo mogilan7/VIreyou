@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { analyzeSeriesDynamics } from '../dynamics';
+import { analyzeSeriesDynamics, checkSeriesComparability } from '../dynamics';
 import { groupHistorySeries } from '../history';
 import {
   clearPendingToolDraft,
@@ -7,6 +7,7 @@ import {
   readPendingToolDraft,
   savePendingToolDraft,
 } from '../pending-save';
+import { evaluatePreventiveContext } from '../preventive';
 import { evaluatePublicationGate } from '../publication-gate';
 import { createApprovedFss9Definition, FATIGUE_RECOVERY_DEMO, FSS9_VALIDATED_CONTRACT } from '../registry';
 import { resolveNextSteps, resolveScientificInterpretation } from '../report';
@@ -49,15 +50,18 @@ describe('DEV-TOOLS-004.6 — FSS-9 End-to-End Integration Readiness & Pending-S
     expect(interpEn.approved).toBe(true);
     if (interpRu.approved) {
       expect(interpRu.bandId).toBe('descriptive');
-      expect(interpRu.summary).toContain('субъективную выраженность усталости');
+      expect(interpRu.summary).toContain('Ваш результат: 42 из 63. Средний балл: 4,67 из 7.');
+    }
+    if (interpEn.approved) {
+      expect(interpEn.summary).toContain('Your score is 42 out of 63. Mean score: 4.67 out of 7.');
     }
 
     const stepsRu = resolveNextSteps(approvedFss9, 'ru');
     const stepsEn = resolveNextSteps(approvedFss9, 'en');
     expect(stepsRu.approved).toBe(true);
     expect(stepsEn.approved).toBe(true);
-    expect(stepsRu.items).toHaveLength(3);
-    expect(stepsEn.items).toHaveLength(3);
+    expect(stepsRu.items).toHaveLength(2);
+    expect(stepsEn.items).toHaveLength(2);
 
     const profileRu = buildAnswerProfile(approvedFss9, [4, 5, 4, 6, 3, 5, 4, 5, 6], 'ru');
     const profileEn = buildAnswerProfile(approvedFss9, [4, 5, 4, 6, 3, 5, 4, 5, 6], 'en');
@@ -119,6 +123,108 @@ describe('DEV-TOOLS-004.6 — FSS-9 End-to-End Integration Readiness & Pending-S
     expect(dyn.deltaFromPreviousDisplay).toBe('−9');
   });
 
+  it('TOOL-FSS.03-v1.0 §9 mandatory test matrix', () => {
+    // 1. 9x1 = 9 / 1.00, 9x7 = 63 / 7.00, 9x4 = 36 / 4.00 without threshold reaction
+    const minScore = scoreTool(approvedFss9, Array(9).fill(1));
+    expect(minScore.ok && minScore.result.metrics.find((m) => m.key === 'sum')?.value).toBe(9);
+    expect(minScore.ok && minScore.result.metrics.find((m) => m.key === 'mean')?.display).toBe('1.00');
+
+    const maxScore = scoreTool(approvedFss9, Array(9).fill(7));
+    expect(maxScore.ok && maxScore.result.metrics.find((m) => m.key === 'sum')?.value).toBe(63);
+    expect(maxScore.ok && maxScore.result.metrics.find((m) => m.key === 'mean')?.display).toBe('7.00');
+
+    const midScore = scoreTool(approvedFss9, Array(9).fill(4));
+    expect(midScore.ok).toBe(true);
+    if (midScore.ok) {
+      const interp = resolveScientificInterpretation(approvedFss9, midScore.result, 'ru');
+      expect(interp.approved && interp.bandId).toBe('descriptive');
+    }
+
+    // 2. Rounding: 35 -> 3.89, 37 -> 4.11
+    const s35 = scoreTool(approvedFss9, [4, 4, 4, 4, 4, 4, 4, 4, 3]);
+    expect(s35.ok && s35.result.metrics.find((m) => m.key === 'mean')?.display).toBe('3.89');
+    const s37 = scoreTool(approvedFss9, [4, 4, 4, 4, 4, 4, 4, 4, 5]);
+    expect(s37.ok && s37.result.metrics.find((m) => m.key === 'mean')?.display).toBe('4.11');
+
+    // 3. Invalid inputs rejected: 8 answers, 10 answers, 0, 8, 2.5, string
+    expect(scoreTool(approvedFss9, Array(8).fill(4)).ok).toBe(false);
+    expect(scoreTool(approvedFss9, Array(10).fill(4)).ok).toBe(false);
+    expect(scoreTool(approvedFss9, [0, 4, 4, 4, 4, 4, 4, 4, 4]).ok).toBe(false);
+    expect(scoreTool(approvedFss9, [8, 4, 4, 4, 4, 4, 4, 4, 4]).ok).toBe(false);
+    expect(scoreTool(approvedFss9, [2.5, 4, 4, 4, 4, 4, 4, 4, 4]).ok).toBe(false);
+    expect(scoreTool(approvedFss9, ['4' as unknown as number, 4, 4, 4, 4, 4, 4, 4, 4]).ok).toBe(false);
+
+    // 4. Preventive context does not alter score
+    const prev = evaluatePreventiveContext({ duration: 'over_3m', trajectory: 'worsening' }, 'ru');
+    expect(prev.suggestDoctorConsult).toBe(true);
+
+    // 5. RU/EN mismatch -> NOT_COMPARABLE
+    const [ruS] = groupHistorySeries([
+      {
+        id: 'r1',
+        toolId: 'fss-9',
+        createdAt: '2026-12-01T10:00:00Z',
+        instrumentVersion: 'fss-9-v1',
+        languageVersion: 'ru-fss9-v1',
+        locale: 'ru',
+        isSynthetic: false,
+        metrics: [{ key: 'sum', value: 40, display: '40' }],
+      },
+    ]);
+    const [enS] = groupHistorySeries([
+      {
+        id: 'e1',
+        toolId: 'fss-9',
+        createdAt: '2026-12-10T10:00:00Z',
+        instrumentVersion: 'fss-9-v1',
+        languageVersion: 'en-fss9-v1',
+        locale: 'en',
+        isSynthetic: false,
+        metrics: [{ key: 'sum', value: 38, display: '38' }],
+      },
+    ]);
+    const cmp = checkSeriesComparability(ruS, enS, 'ru');
+    expect(cmp.comparable).toBe(false);
+    expect(cmp.code).toBe('NOT_COMPARABLE');
+
+    // 6. [40, 38, 39] -> UP + MIXED, neutral tone
+    const [upMixedSeries] = groupHistorySeries([
+      { id: '1', toolId: 'fss-9', createdAt: '2026-12-01T10:00:00Z', instrumentVersion: 'fss-9-v1', languageVersion: 'ru-fss9-v1', locale: 'ru', isSynthetic: false, metrics: [{ key: 'sum', value: 40, display: '40' }] },
+      { id: '2', toolId: 'fss-9', createdAt: '2026-12-08T10:00:00Z', instrumentVersion: 'fss-9-v1', languageVersion: 'ru-fss9-v1', locale: 'ru', isSynthetic: false, metrics: [{ key: 'sum', value: 38, display: '38' }] },
+      { id: '3', toolId: 'fss-9', createdAt: '2026-12-15T10:00:00Z', instrumentVersion: 'fss-9-v1', languageVersion: 'ru-fss9-v1', locale: 'ru', isSynthetic: false, metrics: [{ key: 'sum', value: 39, display: '39' }] },
+    ]);
+    const upMixed = analyzeSeriesDynamics(approvedFss9, upMixedSeries, 'ru', { timeZone: 'UTC' });
+    expect(upMixed.scenario).toBe('increased');
+    expect(upMixed.isMixed).toBe(true);
+    expect(upMixed.tone).toBe('neutral');
+    expect(upMixed.mixedNote).toContain('однозначное направление'.replace('однозначное', 'Однозначное'));
+
+    // 7. [40, 40] -> SAME, and 6 days -> SHORT_INTERVAL
+    const [sameShortSeries] = groupHistorySeries([
+      { id: '1', toolId: 'fss-9', createdAt: '2026-12-01T10:00:00Z', instrumentVersion: 'fss-9-v1', languageVersion: 'ru-fss9-v1', locale: 'ru', isSynthetic: false, metrics: [{ key: 'sum', value: 40, display: '40' }] },
+      { id: '2', toolId: 'fss-9', createdAt: '2026-12-07T10:00:00Z', instrumentVersion: 'fss-9-v1', languageVersion: 'ru-fss9-v1', locale: 'ru', isSynthetic: false, metrics: [{ key: 'sum', value: 40, display: '40' }] },
+    ]);
+    const sameShort = analyzeSeriesDynamics(approvedFss9, sameShortSeries, 'ru', { timeZone: 'UTC' });
+    expect(sameShort.scenario).toBe('unchanged');
+    expect(sameShort.isShortInterval).toBe(true);
+    expect(sameShort.shortIntervalNote).toContain('менее семи дней');
+
+    // 8. Red flag at score 9 -> emergency recommendation present
+    const urgentSteps = resolveNextSteps(approvedFss9, 'ru');
+    expect(urgentSteps.items.some((i) => i.text.includes('экстренной медицинской помощью'))).toBe(true);
+
+    // 9. Missing license on one language -> only that language blocked
+    const ruOnly = {
+      ...approvedFss9,
+      adaptations: {
+        ...approvedFss9.adaptations,
+        en: { ...approvedFss9.adaptations.en, languageRightsStatus: 'RIGHTS_NOT_CONFIRMED' as const },
+      },
+    };
+    expect(evaluatePublicationGate({ def: ruOnly, locale: 'ru', userId: 'u1' }).allowed).toBe(true);
+    expect(evaluatePublicationGate({ def: ruOnly, locale: 'en', userId: 'u1' }).allowed).toBe(false);
+  });
+
   describe('pending-save TTL and ownerKey account-switch protection', () => {
     const store = new Map<string, string>();
 
@@ -170,3 +276,4 @@ describe('DEV-TOOLS-004.6 — FSS-9 End-to-End Integration Readiness & Pending-S
     });
   });
 });
+

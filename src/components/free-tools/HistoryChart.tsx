@@ -27,14 +27,13 @@ const TONE_CLASSES: Record<DynamicsTone, string> = {
 };
 
 function DirectionBadge({ analysis }: { analysis: SeriesDynamicsAnalysis }) {
-  const Icon =
-    analysis.scenario === 'mixed'
-      ? ArrowLeftRight
-      : analysis.scenario === 'decreased'
-        ? TrendingDown
-        : analysis.scenario === 'increased'
-          ? TrendingUp
-          : Minus;
+  const Icon = analysis.isMixed
+    ? ArrowLeftRight
+    : analysis.scenario === 'decreased'
+      ? TrendingDown
+      : analysis.scenario === 'increased'
+        ? TrendingUp
+        : Minus;
 
   return (
     <span
@@ -106,6 +105,14 @@ export default function HistoryChart({
             <div className="space-y-1.5" data-testid="dynamics-interpretation">
               <p className="text-sm font-bold text-slate-900">{analysis.headline}</p>
               <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{analysis.narrative}</p>
+              {analysis.mixedNote && (
+                <p
+                  data-testid="dynamics-mixed-note"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700"
+                >
+                  {analysis.mixedNote}
+                </p>
+              )}
               {analysis.shortIntervalNote && (
                 <p
                   data-testid="dynamics-short-interval-note"
