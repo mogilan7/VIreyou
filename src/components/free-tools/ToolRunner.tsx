@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from '@/i18n/routing';
 import { scoreTool } from '@/lib/free-tools/scoring';
 import { buildDemoSeries, groupHistorySeries } from '@/lib/free-tools/history';
 import { trackFreeToolsEvent } from '@/lib/free-tools/analytics';
@@ -12,8 +11,15 @@ import QuantitativeResultCard from './QuantitativeResultCard';
 import ScientificInterpretationCard from './ScientificInterpretationCard';
 import NextStepsCard from './NextStepsCard';
 import { AnswerProfileCard, AnswerSummaryCard, NextStepsCombinedCard } from './PracticalGuidanceCard';
+import PreventiveContextCard from './PreventiveContextCard';
 import RetentionHistoryCard from './RetentionHistoryCard';
 import { buildAnswerProfile } from '@/lib/free-tools/summary';
+import {
+  clearPendingToolDraft,
+  createDraftNonce,
+  readPendingToolDraft,
+  savePendingToolDraft,
+} from '@/lib/free-tools/pending-save';
 import {
   resolveNextSteps,
   resolveScientificInterpretation,
@@ -36,7 +42,11 @@ const T = {
     repeat: 'Пройти заново',
     save: 'Сохранить результат',
     saving: 'Сохранение…',
-    saved: 'Результат сохранён.',
+    saved: 'Результат сохранён в личном кабинете.',
+    viewDynamics: 'Открыть «Моё здоровье в динамике» →',
+    consentLabel: 'Я даю согласие на обработку и сохранение моего результата самооценки в личном кабинете (бесплатно).',
+    cancelHandoff: 'Отменить сохранение',
+    handoffTitle: 'Подтвердите сохранение результата',
     signIn: 'Войти, чтобы сохранить результат',
     freeNote: 'Результат доступен без регистрации. Вход нужен только чтобы сохранить историю — это тоже бесплатно.',
     history: 'История и динамика',
@@ -60,7 +70,11 @@ const T = {
     repeat: 'Start over',
     save: 'Save result',
     saving: 'Saving…',
-    saved: 'Result saved.',
+    saved: 'Result saved to your account.',
+    viewDynamics: 'Open "My health dynamics" →',
+    consentLabel: 'I consent to processing and saving my self-assessment result in my account (free).',
+    cancelHandoff: 'Cancel saving',
+    handoffTitle: 'Confirm saving your result',
     signIn: 'Sign in to save the result',
     freeNote: 'The result is available without registration. Signing in is only needed to save history — also free.',
     history: 'History & trend',
@@ -92,6 +106,9 @@ export default function ToolRunner({
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState<ToolScoreResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const [pendingNonce, setPendingNonce] = useState<string | null>(null);
+  const [savedConfirmed, setSavedConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
   const [measuredAtIso, setMeasuredAtIso] = useState<string | undefined>(undefined);
@@ -117,6 +134,22 @@ export default function ToolRunner({
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
+
+  // Restore ephemeral draft after auth redirect without re-taking the questionnaire (004.2 / 004.3)
+  useEffect(() => {
+    const draft = readPendingToolDraft(def.toolId);
+    if (!draft) return;
+    const out = scoreTool(def, draft.answers);
+    if (!out.ok) {
+      clearPendingToolDraft();
+      return;
+    }
+    setAnswers(draft.answers);
+    setResult(out.result);
+    setPendingNonce(draft.nonce);
+    setMeasuredAtIso(new Date(draft.createdAtMs).toISOString());
+    setStep('result');
+  }, [def]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -144,23 +177,57 @@ export default function ToolRunner({
 
   const repeat = () => {
     trackFreeToolsEvent('tool_repeat', trackParams);
+    clearPendingToolDraft();
     started.current = false;
     completedOnce.current = false;
     setAnswers(Array(def.itemCount).fill(null));
     setIndex(0);
     setResult(null);
     setFeedback(null);
+    setConsentAccepted(false);
+    setPendingNonce(null);
+    setSavedConfirmed(false);
     setMeasuredAtIso(undefined);
     setStep('intro');
   };
 
+  const startAuthSave = () => {
+    if (!result || answers.some((a) => a === null)) return;
+    savePendingToolDraft({
+      toolId: def.toolId,
+      slug: def.slug,
+      locale,
+      answers: answers as number[],
+    });
+    const nextUrl = `/${locale}/tools/${def.slug}?handoff=1`;
+    window.location.assign(`/${locale}/login?next=${encodeURIComponent(nextUrl)}`);
+  };
+
+  const cancelHandoff = () => {
+    clearPendingToolDraft();
+    setPendingNonce(null);
+    setConsentAccepted(false);
+    setFeedback(null);
+  };
+
   const save = async () => {
+    if (!consentAccepted) return;
     setSaving(true);
     setFeedback(null);
-    // Only answers are sent; the server recomputes the score (client score is never trusted).
-    const res = await saveFreeToolResult({ toolId: def.toolId, answers, locale });
+    const nonce = pendingNonce || createDraftNonce();
+    // Only answers + explicit consent + nonce are sent; server recomputes score.
+    const res = await saveFreeToolResult({
+      toolId: def.toolId,
+      answers,
+      locale,
+      consentAccepted: true,
+      submissionNonce: nonce,
+    });
     setSaving(false);
     if (res.success) {
+      clearPendingToolDraft();
+      setPendingNonce(null);
+      setSavedConfirmed(true);
       trackFreeToolsEvent('tool_save', trackParams);
       setFeedback({ type: 'ok', text: t.saved });
       void loadHistory();
@@ -332,16 +399,19 @@ export default function ToolRunner({
             {t.result}
           </h2>
 
-          {/* R16 #1: Что показал опрос */}
+          {/* 1: Понятный вывод */}
           {answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} />}
 
-          {/* R16 #2: Количественный результат */}
+          {/* 2: Количественный результат */}
           <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
 
-          {/* R16 #3: Индивидуальный профиль ответов */}
-          {answerProfile && <AnswerProfileCard profile={answerProfile} locale={locale} />}
+          {/* 3: Дополнительная информация о самочувствии (необязательный превентивный блок) */}
+          <PreventiveContextCard locale={locale} />
 
-          {/* R16 #4: Что можно сделать дальше (включая вопросы врачу) */}
+          {/* 4–5: Индивидуальный профиль (для шкал частоты) + Практические действия и вопросы врачу */}
+          {def.scaleMode !== 'agreement' && answerProfile && (
+            <AnswerProfileCard profile={answerProfile} locale={locale} />
+          )}
           {answerProfile && <NextStepsCombinedCard profile={answerProfile} locale={locale} />}
 
           {/* Approved scientific contract interpretation & next steps (hidden for unapproved/demo tools) */}
@@ -352,8 +422,50 @@ export default function ToolRunner({
             </>
           )}
 
-          <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3">
-            <div className="flex flex-col sm:flex-row gap-3">
+          {/* 6: Явное согласие и сохранение результата (при авторизации / возврате после регистрации) */}
+          <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3" data-testid="save-control-card">
+            {canPersist && isAuthenticated && !savedConfirmed && (
+              <div className="space-y-3">
+                {pendingNonce && (
+                  <p className="text-xs font-semibold text-brand-forest" data-testid="handoff-restored-banner">
+                    {t.handoffTitle}
+                  </p>
+                )}
+                <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="save-consent-checkbox"
+                    checked={consentAccepted}
+                    onChange={(e) => setConsentAccepted(e.target.checked)}
+                    className="mt-1 h-4 w-4 accent-[#1B3B2B]"
+                  />
+                  <span>{t.consentLabel}</span>
+                </label>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              {canPersist && isAuthenticated && !savedConfirmed && (
+                <button
+                  type="button"
+                  data-testid="tool-save"
+                  disabled={saving || !consentAccepted}
+                  onClick={save}
+                  className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-40"
+                >
+                  {saving ? t.saving : t.save}
+                </button>
+              )}
+              {pendingNonce && !savedConfirmed && (
+                <button
+                  type="button"
+                  data-testid="handoff-cancel"
+                  onClick={cancelHandoff}
+                  className="min-h-[44px] px-4 rounded-2xl border border-slate-300 text-slate-700 text-sm"
+                >
+                  {t.cancelHandoff}
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="tool-repeat"
@@ -362,36 +474,39 @@ export default function ToolRunner({
               >
                 {t.repeat}
               </button>
-              {canPersist && isAuthenticated && (
-                <button
-                  type="button"
-                  data-testid="tool-save"
-                  disabled={saving}
-                  onClick={save}
-                  className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
-                >
-                  {saving ? t.saving : t.save}
-                </button>
-              )}
             </div>
             {feedback && (
-              <p
-                role="status"
-                className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
-              >
-                {feedback.text}
-              </p>
+              <div className="space-y-1">
+                <p
+                  role="status"
+                  data-testid="save-feedback"
+                  className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800 font-semibold' : 'text-red-800'}`}
+                >
+                  {feedback.text}
+                </p>
+                {savedConfirmed && (
+                  <a
+                    href={`/${locale}/cabinet/dynamics`}
+                    data-testid="goto-dynamics"
+                    className="inline-block text-xs font-bold text-[#1B3B2B] underline"
+                  >
+                    {t.viewDynamics}
+                  </a>
+                )}
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* 8. Measurement history / demo retention chart & .ics calendar reminder */}
+      {/* 6–7: Сохранение, динамика и календарное напоминание */}
       <RetentionHistoryCard
         def={def}
         locale={locale}
         canPersist={canPersist}
         isAuthenticated={isAuthenticated}
+        hasCurrentResult={Boolean(result)}
+        onStartAuthSave={startAuthSave}
         history={history}
         historySeries={historySeries}
         demoSeries={demoSeries}

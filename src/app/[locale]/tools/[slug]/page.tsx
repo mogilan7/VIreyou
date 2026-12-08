@@ -36,8 +36,8 @@ export default async function ToolPage({ params }: { params: Params }) {
   const gate = evaluatePublicationGate({ def, locale, userId: viewer.userId, role: viewer.role });
 
   if (!gate.allowed) {
-    // Production / unreleased: hard 404. Protected Preview: closed screen without tool content.
-    if (!isSyntheticPreviewEnvOpen()) notFound();
+    // Non-synthetic unreleased tools ALWAYS return hard 404; only synthetic tools in protected Preview show closed gate.
+    if (!def.isSynthetic || !isSyntheticPreviewEnvOpen()) notFound();
     return (
       <ToolsShell locale={locale} switchPath={`/tools/${slug}`}>
         <ClosedPreviewNotice locale={locale} signedIn={Boolean(viewer.userId)} />

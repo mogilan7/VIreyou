@@ -642,6 +642,7 @@
     "Sidebar": {
       "cDash": "Dashboard",
       "cRes": "My Results",
+      "cDyn": "Health Dynamics",
       "cArch": "Medical Archive",
       "cAssgn": "Lifestyle",
       "cCons": "Consultations",

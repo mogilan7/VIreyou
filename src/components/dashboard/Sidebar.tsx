@@ -83,6 +83,7 @@ export default function Sidebar({ role, profileName }: { role: "client" | "speci
     const clientLinks = [
         { name: t('cDash'), href: "/cabinet", icon: <LayoutDashboard size={18} /> },
         { name: t('cRes'), href: "/cabinet/results", icon: <Activity size={18} /> },
+        { name: t('cDyn'), href: "/cabinet/dynamics", icon: <Activity size={18} /> },
         { name: t('cArch'), href: "/cabinet/archive", icon: <FileText size={18} /> },
         { name: t('cAssgn'), href: "/cabinet/lifestyle", icon: <Heart size={18} /> },
         { name: t('cWallet'), href: "/cabinet/wallet", icon: <Wallet size={18} /> },

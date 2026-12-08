@@ -80,6 +80,7 @@ describe('DEV-TOOLS-001 — Server Actions (Gate, Anti-Tampering, Minimization, 
       toolId: 'fatigue-recovery-demo',
       answers: [1, 2, 3, 4, 5, 6, 7, 1, 2],
       locale: 'ru',
+      consentAccepted: true,
     });
     expect(res.success).toBe(true);
     expect(mockCreate).toHaveBeenCalledTimes(1);

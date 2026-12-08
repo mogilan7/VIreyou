@@ -54,6 +54,13 @@ export interface InterpretationDefinition {
   policy: 'none' | 'approved';
   approvalStatus: ReviewStatus;
   contractVersion?: string;
+  baseSummary?: Record<ToolLocale, string>;
+  researchThreshold?: {
+    metricKey: string;
+    sumCutoff: number;
+    meanCutoff: number;
+    enabledForGeneralPublic: boolean;
+  };
   bands?: InterpretationBand[];
 }
 
@@ -118,6 +125,8 @@ export interface FreeToolDefinition {
   toolId: string;
   slug: string;
   category: ToolCategoryId;
+  /** 'frequency' (author demo) vs 'agreement' (FSS-9). Never apply frequency profiles to agreement scales. */
+  scaleMode?: 'frequency' | 'agreement';
   /** Synthetic tools can NEVER be public, whatever their release statuses say. */
   isSynthetic: boolean;
   instrumentVersion: string;

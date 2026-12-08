@@ -31,9 +31,6 @@ export default function QuantitativeResultCard({
             {measuredAtIso ? ` · ${new Date(measuredAtIso).toLocaleDateString(ru ? 'ru-RU' : 'en-US')}` : ''}
           </p>
         </div>
-        <span className="text-xs text-slate-500">
-          {def.instrumentVersion} · {ad.languageVersion}
-        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

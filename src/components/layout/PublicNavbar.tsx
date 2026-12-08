@@ -20,6 +20,7 @@ const NavLinks = ({ mobile = false, isCabinet, isSpecialist, t, tDashboard, setI
         const clientLinks = [
             { name: tDashboard('cDash'), href: "/cabinet" },
             { name: tDashboard('cRes'), href: "/cabinet/results" },
+            { name: tDashboard('cDyn'), href: "/cabinet/dynamics" },
             { name: tDashboard('cArch'), href: "/cabinet/archive" },
             { name: tDashboard('cAssgn'), href: "/cabinet/lifestyle" },
             { name: tDashboard('cWallet'), href: "/cabinet/wallet" },

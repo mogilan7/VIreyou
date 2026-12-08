@@ -18,6 +18,8 @@ export default function RetentionHistoryCard({
   locale,
   canPersist,
   isAuthenticated,
+  hasCurrentResult,
+  onStartAuthSave,
   history,
   historySeries,
   demoSeries,
@@ -27,6 +29,8 @@ export default function RetentionHistoryCard({
   locale: ToolLocale;
   canPersist: boolean;
   isAuthenticated: boolean;
+  hasCurrentResult?: boolean;
+  onStartAuthSave?: () => void;
   history: SavedToolResultSummary[];
   historySeries: HistorySeries[];
   demoSeries: HistorySeries[];
@@ -72,8 +76,8 @@ export default function RetentionHistoryCard({
         {showRetentionPrompt && (
           <p className="text-sm text-slate-600">
             {ru
-              ? 'Повторное прохождение через 1–4 недели помогает увидеть динамику и подготовиться к разговору с врачом. Это бесплатно.'
-              : 'Repeating the check every 1–4 weeks helps you see changes over time and prepare for a doctor visit. Always free.'}
+              ? 'Сохраняйте результаты в личном кабинете, чтобы видеть изменения при повторных прохождениях и готовиться к разговору с врачом. Это бесплатно.'
+              : 'Save your results in your personal account to track changes across repeat checks and prepare for a doctor visit. Always free.'}
           </p>
         )}
       </div>
@@ -120,36 +124,43 @@ export default function RetentionHistoryCard({
             <div className="space-y-2">
               <p className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-2.5">
                 {ru
-                  ? 'Пример графика динамики (демонстрационный шаблон — не ваши персональные данные и не включается в PDF).'
-                  : 'Example trend chart (demonstration sample — not your personal data and never included in PDF).'}
+                  ? 'Пример графика динамики (демонстрационный шаблон — не ваши персональные данные).'
+                  : 'Example trend chart (demonstration sample — not your personal data).'}
               </p>
               <HistoryChart def={def} locale={locale} series={demoSeries} />
             </div>
           )}
 
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-2.5">
-            <p className="text-xs text-amber-950">
-              {ru
-                ? 'Демонстрация блока регистрации (Preview): автоматический перенос текущего результата после регистрации пока в разработке (этап R11).'
-                : 'Registration prompt demo (Preview): automatic transfer of your current result after sign-up is in development (stage R11).'}
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {hasCurrentResult && onStartAuthSave ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onCtaClick();
+                  onStartAuthSave();
+                }}
+                data-testid="retention-save-cta"
+                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold inline-flex items-center"
+              >
+                {ru ? 'Сохранить мой результат бесплатно' : 'Save my result for free'}
+              </button>
+            ) : (
               <a
-                href={`/${locale}/login`}
+                href={`/${locale}/login?next=${encodeURIComponent(`/${locale}/tools/${def.slug}`)}`}
                 onClick={onCtaClick}
                 data-testid="retention-save-cta"
                 className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold inline-flex items-center"
               >
-                {ru ? 'Создать бесплатный аккаунт (демо)' : 'Create free account (demo)'}
+                {ru ? 'Войти и сохранять результаты бесплатно' : 'Sign in to save results for free'}
               </a>
-              <a
-                href={`/${locale}/login`}
-                onClick={onCtaClick}
-                className="text-xs font-semibold text-brand-forest underline min-h-[44px] inline-flex items-center"
-              >
-                {ru ? 'Войти' : 'Sign in'}
-              </a>
-            </div>
+            )}
+            <a
+              href={`/${locale}/login?next=${encodeURIComponent(`/${locale}/tools/${def.slug}`)}`}
+              onClick={onCtaClick}
+              className="text-xs font-semibold text-brand-forest underline min-h-[44px] inline-flex items-center"
+            >
+              {ru ? 'Уже есть аккаунт? Войти' : 'Already have an account? Sign in'}
+            </a>
           </div>
         </div>
       )}

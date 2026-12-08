@@ -157,6 +157,7 @@ export const FATIGUE_RECOVERY_DEMO: FreeToolDefinition = {
   toolId: 'fatigue-recovery-demo',
   slug: 'fatigue',
   category: 'energy-fatigue',
+  scaleMode: 'frequency',
   isSynthetic: true,
   instrumentVersion: 'author-demo-v1',
   testType: 'tool-fss-synthetic',
@@ -208,10 +209,121 @@ export const FATIGUE_RECOVERY_DEMO: FreeToolDefinition = {
   adaptations: { ru: authorDemoAdaptation('ru'), en: authorDemoAdaptation('en') },
 };
 
+/**
+ * DEV-TOOLS-004.1 — Validated FSS-9 Scientific Contract (LOCKED behind Publication Gate).
+ * - Reference: Krupp LB et al., Arch Neurol 1989 (DOI: 10.1001/archneur.1989.00520460115022);
+ *   Gavrilov et al., 2018 (DOI: 10.1111/ane.12993); Zolotareva A.A., 2025 (DOI: 10.11621/TEP-25-35).
+ * - Status: RIGHTS_NOT_CONFIRMED / LICENSE_PENDING / CLINICAL_REVIEW_PENDING / RELEASE_NOT_AUTHORIZED.
+ * - Original copyrighted items are STRICTLY EXCLUDED until formal permission & owner-approved texts arrive.
+ * - Answers reflect degree of agreement (1..7), NOT symptom frequency.
+ */
+export const FSS9_VALIDATED_CONTRACT: FreeToolDefinition = {
+  toolId: 'fss-9',
+  slug: 'fss-9',
+  category: 'energy-fatigue',
+  scaleMode: 'agreement',
+  isSynthetic: false,
+  instrumentVersion: 'fss-9-v1',
+  testType: 'tool-fss-9',
+  itemCount: 9,
+  responseOptions: [1, 2, 3, 4, 5, 6, 7].map((value) => ({
+    value,
+    label: {
+      ru: value === 1 ? '1 — Полностью не согласен' : value === 7 ? '7 — Полностью согласен' : String(value),
+      en: value === 1 ? '1 — Strongly disagree' : value === 7 ? '7 — Strongly agree' : String(value),
+    },
+  })),
+  scoring: {
+    missingPolicy: 'reject_incomplete',
+    metrics: [
+      { key: 'sum', algorithm: 'sum', primary: true, min: 9, max: 63, decimals: 0, label: { ru: 'Суммарный балл', en: 'Total score' } },
+      { key: 'mean', algorithm: 'mean', primary: false, min: 1, max: 7, decimals: 2, label: { ru: 'Средний балл', en: 'Mean score' } },
+    ],
+  },
+  interpretation: {
+    policy: 'none',
+    approvalStatus: 'PENDING',
+    contractVersion: 'fss-9-interp-v1',
+    baseSummary: {
+      ru: 'Ваш результат отражает субъективную выраженность усталости и её влияние на повседневную жизнь за последнюю неделю. Более высокий балл соответствует более выраженному влиянию усталости.',
+      en: 'Your result reflects the subjective severity of fatigue and its impact on daily life over the past week. A higher score corresponds to a greater impact of fatigue.',
+    },
+    researchThreshold: {
+      metricKey: 'sum',
+      sumCutoff: 36,
+      meanCutoff: 4,
+      enabledForGeneralPublic: false,
+    },
+  },
+  nextSteps: {
+    approvalStatus: 'PENDING',
+    retestIntervalDays: null,
+    items: [],
+  },
+  presentation: { itemsPerScreen: 1, allowBack: true, allowChangeAnswer: true, showProgress: true },
+  release: {
+    licenseStatus: 'RIGHTS_NOT_CONFIRMED',
+    methodVersionApproved: false,
+    scientificReviewStatus: 'PENDING',
+    clinicalReviewStatus: 'PENDING',
+    publicationApprovalStatus: 'NOT_AUTHORIZED',
+  },
+  adaptations: {
+    ru: {
+      languageVersion: 'ru-awaiting-official-license',
+      languageRightsStatus: 'RIGHTS_NOT_CONFIRMED',
+      title: 'Шкала тяжести усталости (FSS-9)',
+      description: 'Оценка субъективной выраженности усталости за предшествующую неделю (ожидает лицензионного и научного утверждения).',
+      instructions: 'Оцените степень согласия с каждым утверждением за предшествующую неделю от 1 до 7.',
+      targetPopulation: 'Взрослые (требует клинического согласования для 40+)',
+      recallPeriod: 'Предшествующая неделя',
+      items: Array.from({ length: 9 }, (_, i) => `[Ожидает утверждённой лицензионной формулировки FSS-9 · пункт ${i + 1}]`),
+      scaleMinLabel: '1 — Полностью не согласен',
+      scaleMaxLabel: '7 — Полностью согласен',
+      limitations: [
+        'FSS-9 не устанавливает диагноз, причину усталости, биологический возраст или эффективность лечения.',
+        'Официальный текст и клинические пороги заблокированы до завершения лицензионного и научного согласования.',
+      ],
+      authors: 'Krupp LB et al., 1989; RU-адаптации: Гаврилов и соавт. 2018 / Золотарева А.А. 2025',
+      copyrightNotice: '© Dr. Lauren Krupp / Mapi Research Trust (права для электронного использования в VIReYou не подтверждены).',
+      licenseReference: 'RIGHTS_NOT_CONFIRMED / LICENSE_PENDING (TOOL-FSS.01)',
+      references: [
+        { citation: 'Krupp LB et al. Arch Neurol. 1989;46(10):1121–1123.', doi: '10.1001/archneur.1989.00520460115022' },
+        { citation: 'Gavrilov YV et al. Acta Neurol Scand. 2018.', doi: '10.1111/ane.12993' },
+        { citation: 'Золотарева А.А., 2025.', doi: '10.11621/TEP-25-35' },
+      ],
+      comparableLanguageVersions: [],
+    },
+    en: {
+      languageVersion: 'en-awaiting-official-license',
+      languageRightsStatus: 'RIGHTS_NOT_CONFIRMED',
+      title: 'Fatigue Severity Scale (FSS-9)',
+      description: 'Assessment of subjective fatigue severity over the past week (awaiting licensing and scientific approval).',
+      instructions: 'Rate how strongly you agree with each statement over the past week from 1 to 7.',
+      targetPopulation: 'Adults (clinical review pending for 40+)',
+      recallPeriod: 'Past week',
+      items: Array.from({ length: 9 }, (_, i) => `[Awaiting licensed official FSS-9 wording · item ${i + 1}]`),
+      scaleMinLabel: '1 — Strongly disagree',
+      scaleMaxLabel: '7 — Strongly agree',
+      limitations: [
+        'FSS-9 does not establish a diagnosis, cause of fatigue, biological age, or treatment efficacy.',
+        'Official wording and clinical thresholds remain locked until licensing and scientific approval.',
+      ],
+      authors: 'Krupp LB et al., 1989',
+      copyrightNotice: '© Dr. Lauren Krupp / Mapi Research Trust (digital commercial rights not yet confirmed for VIReYou).',
+      licenseReference: 'RIGHTS_NOT_CONFIRMED / LICENSE_PENDING (TOOL-FSS.01)',
+      references: [
+        { citation: 'Krupp LB et al. Arch Neurol. 1989;46(10):1121–1123.', doi: '10.1001/archneur.1989.00520460115022' },
+      ],
+      comparableLanguageVersions: [],
+    },
+  },
+};
+
 /** Alias retained for internal test compatibility. */
 export const FSS9_SYNTHETIC = FATIGUE_RECOVERY_DEMO;
 
-export const FREE_TOOLS: FreeToolDefinition[] = [FATIGUE_RECOVERY_DEMO];
+export const FREE_TOOLS: FreeToolDefinition[] = [FATIGUE_RECOVERY_DEMO, FSS9_VALIDATED_CONTRACT];
 
 export function getToolBySlug(slug: string): FreeToolDefinition | null {
   return FREE_TOOLS.find((t) => t.slug === slug) || null;

@@ -2,18 +2,20 @@
 
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
-import { getToolById } from '@/lib/free-tools/registry';
+import { FREE_TOOLS, getToolById } from '@/lib/free-tools/registry';
 import { evaluatePublicationGate } from '@/lib/free-tools/publication-gate';
 import { resolveToolViewer } from '@/lib/free-tools/viewer';
 import { scoreTool } from '@/lib/free-tools/scoring';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale } from '@/lib/free-tools/types';
 
 /**
- * DEV-TOOLS-001 — Generic voluntary save / history / delete for free scientific tools.
- * - Every action re-evaluates the Publication Gate on the server (hiding UI is not protection).
- * - Score is ALWAYS recomputed on the server; client-supplied scores are not accepted at all.
- * - Only aggregate metrics are stored, never individual answers (data minimization).
- * - Rows are scoped by user_id AND the tool's own test_type (IDOR + version isolation).
+ * DEV-TOOLS-004 (004.3 / 004.4) — Real voluntary save / history / delete for free scientific tools.
+ * - Re-evaluates Publication Gate strictly on the server.
+ * - Requires explicit consent (`consentAccepted === true`) before any DB write.
+ * - Recomputes score strictly on the server (never trusts client-supplied scores).
+ * - Stores full 004.4 version & provenance metadata without storing individual item answers.
+ * - Prevents replay/duplicates via `submissionNonce` + 15s dedup window.
+ * - Scopes all reads/deletes strictly by authenticated `user_id` + `test_type` (IDOR protection).
  */
 
 type Fail = { success: false; code: string; error: string };
@@ -70,7 +72,6 @@ function mapRow(
       .filter((m) => typeof rd.metrics[m.key] === 'number')
       .map((m) => ({ key: m.key, value: rd.metrics[m.key], display: rd.metrics[m.key].toFixed(m.decimals) }));
   } else {
-    // legacy TOOL-FSS rows (sum + mean)
     if (typeof rd.sum === 'number') metrics.push({ key: 'sum', value: rd.sum, display: String(rd.sum) });
     if (typeof rd.mean === 'number') metrics.push({ key: 'mean', value: rd.mean, display: rd.mean.toFixed(2) });
   }
@@ -92,8 +93,24 @@ export async function saveFreeToolResult(input: {
   toolId: unknown;
   answers: unknown;
   locale?: ToolLocale;
+  consentAccepted?: boolean;
+  submissionNonce?: string;
 }): Promise<{ success: true; result: SavedToolResultSummary; deduplicated?: boolean } | Fail> {
   const locale: ToolLocale = input.locale === 'en' ? 'en' : 'ru';
+
+  // Explicit consent is mandatory before any persistence (004.3)
+  if (input.consentAccepted !== true) {
+    return {
+      success: false,
+      code: 'CONSENT_REQUIRED',
+      error: msg(
+        locale,
+        'Для сохранения необходимо ваше явное согласие.',
+        'Your explicit consent is required before saving.'
+      ),
+    };
+  }
+
   const auth = await authorize(input.toolId, locale);
   if (!auth.ok) return { success: false, code: auth.code, error: auth.error };
   const { def, userId } = auth;
@@ -115,22 +132,36 @@ export async function saveFreeToolResult(input: {
   const metricMap: Record<string, number> = {};
   for (const m of result.metrics) metricMap[m.key] = m.value;
 
+  const cleanNonce =
+    typeof input.submissionNonce === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(input.submissionNonce)
+      ? input.submissionNonce
+      : null;
+
+  // Replay & rapid double-submit protection
   try {
     const recent = await prisma.test_results.findMany({
-      where: { user_id: userId, test_type: def.testType, created_at: { gte: new Date(Date.now() - 15_000) } },
+      where: { user_id: userId, test_type: def.testType, created_at: { gte: new Date(Date.now() - 15 * 60_000) } },
       orderBy: { created_at: 'desc' },
-      take: 3,
+      take: 10,
       select: SELECT,
     });
-    const dup = recent.find((r: any) => {
+    const nonceDup = cleanNonce
+      ? recent.find((r: any) => r.raw_data && typeof r.raw_data === 'object' && r.raw_data.submissionNonce === cleanNonce)
+      : undefined;
+    if (nonceDup) return { success: true, deduplicated: true, result: mapRow(def, nonceDup as any) };
+
+    const cutoff15s = Date.now() - 15_000;
+    const rapidDup = recent.find((r: any) => {
+      const ts = r.created_at instanceof Date ? r.created_at.getTime() : new Date(r.created_at).getTime();
       const rd = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
       return (
+        ts >= cutoff15s &&
         rd.questionnaireVersion === def.instrumentVersion &&
         rd.metrics &&
         JSON.stringify(rd.metrics) === JSON.stringify(metricMap)
       );
     });
-    if (dup) return { success: true, deduplicated: true, result: mapRow(def, dup as any) };
+    if (rapidDup) return { success: true, deduplicated: true, result: mapRow(def, rapidDup as any) };
   } catch {
     // non-fatal dedup pre-check
   }
@@ -139,10 +170,15 @@ export async function saveFreeToolResult(input: {
     toolId: def.toolId,
     questionnaireVersion: def.instrumentVersion,
     languageVersion: def.adaptations[locale].languageVersion,
+    recallPeriod: def.adaptations[locale].recallPeriod,
+    scoringAlgorithmVersion: 'deterministic-v1',
+    interpretationVersion: def.interpretation.contractVersion || 'none',
     locale,
     isSynthetic: def.isSynthetic,
     itemCount: result.itemCount,
     metrics: metricMap,
+    consentAcceptedAt: new Date().toISOString(),
+    ...(cleanNonce ? { submissionNonce: cleanNonce } : {}),
   };
 
   try {
@@ -152,13 +188,14 @@ export async function saveFreeToolResult(input: {
         test_type: def.testType,
         score: primary.value,
         interpretation: def.isSynthetic
-          ? msg(locale, 'Синтетический тестовый результат (не медицинская оценка)', 'Synthetic test result (not a medical assessment)')
+          ? msg(locale, 'Демонстрационный тестовый результат (не медицинская оценка)', 'Demonstration test result (not a medical assessment)')
           : msg(locale, 'Результат самооценки', 'Self-report result'),
         raw_data: rawData,
       },
       select: SELECT,
     });
     revalidatePath('/[locale]/cabinet/results', 'page');
+    revalidatePath('/[locale]/cabinet/dynamics', 'page');
     return { success: true, result: mapRow(def, created as any) };
   } catch {
     return { success: false, code: 'SAVE_FAILED', error: msg(locale, 'Не удалось сохранить результат.', 'Could not save the result.') };
@@ -201,6 +238,42 @@ export async function deleteFreeToolResult(
     };
   }
   revalidatePath('/[locale]/cabinet/results', 'page');
+  revalidatePath('/[locale]/cabinet/dynamics', 'page');
   return { success: true };
 }
 
+/** Loads all saved tool measurements for the authenticated user's Cabinet Dynamics view (004.5). */
+export async function getCabinetDynamicsData(locale: ToolLocale): Promise<{
+  userId: string | null;
+  groups: Array<{ def: FreeToolDefinition; items: SavedToolResultSummary[] }>;
+}> {
+  const viewer = await resolveToolViewer();
+  if (!viewer.userId) return { userId: null, groups: [] };
+
+  const visibleDefs = FREE_TOOLS.filter(
+    (def) => evaluatePublicationGate({ def, locale, userId: viewer.userId, role: viewer.role }).allowed
+  );
+  if (visibleDefs.length === 0) return { userId: viewer.userId, groups: [] };
+
+  const testTypes = Array.from(new Set(visibleDefs.map((d) => d.testType)));
+  const rows = await prisma.test_results.findMany({
+    where: { user_id: viewer.userId, test_type: { in: testTypes } },
+    orderBy: { created_at: 'desc' },
+    take: 100,
+    select: SELECT,
+  });
+
+  const groups: Array<{ def: FreeToolDefinition; items: SavedToolResultSummary[] }> = [];
+  for (const def of visibleDefs) {
+    const matching = rows.filter((r: any) => {
+      if (r.test_type !== def.testType) return false;
+      const rd = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+      // Keep distinct tools sharing synthetic bucket separate by toolId when recorded
+      return !rd.toolId || rd.toolId === def.toolId;
+    });
+    if (matching.length > 0) {
+      groups.push({ def, items: matching.map((r: any) => mapRow(def, r)) });
+    }
+  }
+  return { userId: viewer.userId, groups };
+}
