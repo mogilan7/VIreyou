@@ -20,7 +20,7 @@ export default function ToolsShell({
   const other: ToolLocale = ru ? 'en' : 'ru';
   return (
     <div className="min-h-screen bg-[#FBF9F5] flex flex-col" data-testid="tools-shell">
-      <header className="border-b border-slate-200 bg-white/80">
+      <header className="border-b border-slate-200 bg-white/80 print:hidden">
         <nav
           aria-label={ru ? 'Навигация раздела' : 'Section navigation'}
           className="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3 text-sm"
@@ -47,7 +47,7 @@ export default function ToolsShell({
         </nav>
       </header>
       <main className="flex-grow w-full max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">{children}</main>
-      <footer className="border-t border-slate-200 py-4 text-center text-xs text-slate-500">
+      <footer className="border-t border-slate-200 py-4 text-center text-xs text-slate-500 print:hidden">
         {ru ? 'Бесплатный раздел научных инструментов VIReYou' : 'VIReYou free scientific tools'}
       </footer>
     </div>

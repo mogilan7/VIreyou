@@ -1,6 +1,7 @@
 'use client';
 
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { computeAbsoluteDelta } from '@/lib/free-tools/report';
 import type { FreeToolDefinition, ToolLocale } from '@/lib/free-tools/types';
 import type { HistorySeries } from '@/lib/free-tools/history';
 
@@ -35,12 +36,21 @@ export default function HistoryChart({
           date: new Date(p.createdAt).toLocaleDateString(ru ? 'ru-RU' : 'en-US'),
           value: p.values[primary.key],
         }));
+        const delta = computeAbsoluteDelta(s, primary.key, primary.decimals, locale);
+        const fmtDelta = (v: number | null) => (v === null ? '—' : v > 0 ? `+${v}` : String(v));
         return (
           <figure key={s.key} className="space-y-2" data-testid="history-series" data-series-key={s.key}>
             <figcaption className="text-xs text-slate-600">
               {primary.label[locale]} ({primary.min}–{primary.max}) · {ru ? 'версия' : 'version'} {s.instrumentVersion} ·{' '}
               {ru ? 'язык' : 'language'} {s.languageVersion}
             </figcaption>
+            {delta && (
+              <p className="text-xs font-medium text-slate-800" data-testid="history-delta">
+                {ru ? 'Последнее' : 'Latest'}: {delta.latestValue} ·{' '}
+                {ru ? 'Абс. изменение к предыдущему' : 'Abs. change vs previous'}: {fmtDelta(delta.deltaFromPrevious)} ·{' '}
+                {ru ? 'К первому' : 'Vs baseline'}: {fmtDelta(delta.deltaFromFirst)}
+              </p>
+            )}
             <div className="h-56 w-full" role="img" aria-label={ru ? 'График динамики показателя' : 'Score trend chart'}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>

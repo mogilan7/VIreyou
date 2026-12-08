@@ -40,10 +40,34 @@ export interface ScoringDefinition {
   metrics: MetricDefinition[];
 }
 
+export interface InterpretationBand {
+  id: string;
+  metricKey: string;
+  min: number;
+  max: number;
+  label: Record<ToolLocale, string>;
+  summary: Record<ToolLocale, string>;
+}
+
 export interface InterpretationDefinition {
   /** 'none' => no thresholds/categories are shown (default until clinical approval). */
   policy: 'none' | 'approved';
   approvalStatus: ReviewStatus;
+  contractVersion?: string;
+  bands?: InterpretationBand[];
+}
+
+export interface NextStepItem {
+  id: string;
+  audience: 'user' | 'doctor';
+  text: Record<ToolLocale, string>;
+}
+
+export interface NextStepsDefinition {
+  approvalStatus: ReviewStatus;
+  contractVersion?: string;
+  retestIntervalDays?: number | null;
+  items: NextStepItem[];
 }
 
 /** Presentation constraints required by a concrete licensed electronic version. */
@@ -101,6 +125,7 @@ export interface FreeToolDefinition {
   responseOptions: ResponseOption[];
   scoring: ScoringDefinition;
   interpretation: InterpretationDefinition;
+  nextSteps?: NextStepsDefinition;
   presentation: PresentationContract;
   release: ToolReleaseStatus;
   adaptations: Record<ToolLocale, ToolAdaptation>;

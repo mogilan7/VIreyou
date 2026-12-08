@@ -123,6 +123,11 @@ export const FSS9_SYNTHETIC: FreeToolDefinition = {
     ],
   },
   interpretation: { policy: 'none', approvalStatus: 'NOT_STARTED' },
+  nextSteps: {
+    approvalStatus: 'NOT_STARTED',
+    retestIntervalDays: null,
+    items: [],
+  },
   presentation: { itemsPerScreen: 1, allowBack: true, allowChangeAnswer: true, showProgress: true },
   release: {
     licenseStatus: 'RIGHTS_NOT_CONFIRMED',

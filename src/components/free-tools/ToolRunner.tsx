@@ -9,6 +9,17 @@ import { deleteFreeToolResult, getFreeToolHistory, saveFreeToolResult } from '@/
 import type { GateMode } from '@/lib/free-tools/publication-gate';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale, ToolScoreResult } from '@/lib/free-tools/types';
 import HistoryChart from './HistoryChart';
+import QuantitativeResultCard from './QuantitativeResultCard';
+import ScientificInterpretationCard from './ScientificInterpretationCard';
+import ToolLimitationsCard from './ToolLimitationsCard';
+import NextStepsCard from './NextStepsCard';
+import UserObservationsInput from './UserObservationsInput';
+import DoctorReportActions from './DoctorReportActions';
+import {
+  buildDoctorReportModel,
+  resolveNextSteps,
+  resolveScientificInterpretation,
+} from '@/lib/free-tools/report';
 
 type Step = 'intro' | 'questions' | 'result';
 
@@ -85,6 +96,10 @@ export default function ToolRunner({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
+  const [includePersonalConsent, setIncludePersonalConsent] = useState(false);
+  const [participantLabel, setParticipantLabel] = useState('');
+  const [userObservations, setUserObservations] = useState('');
+  const [measuredAtIso, setMeasuredAtIso] = useState<string | undefined>(undefined);
   const started = useRef(false);
   const completedOnce = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -124,6 +139,7 @@ export default function ToolRunner({
     const out = scoreTool(def, answers);
     if (!out.ok) return; // incomplete questionnaires are never scored
     setResult(out.result);
+    setMeasuredAtIso(new Date().toISOString());
     setStep('result');
     if (!completedOnce.current) {
       completedOnce.current = true;
@@ -172,6 +188,45 @@ export default function ToolRunner({
   const demoSeries = useMemo(
     () => (def.isSynthetic && !canPersist ? groupHistorySeries(buildDemoSeries(locale)) : []),
     [def.isSynthetic, canPersist, locale]
+  );
+
+  const activeSeries = canPersist && isAuthenticated ? historySeries : demoSeries;
+  const primarySeries = activeSeries.find(
+    (s) => s.instrumentVersion === def.instrumentVersion && s.languageVersion === ad.languageVersion
+  ) || activeSeries[0];
+
+  const interpretation = useMemo(
+    () => (result ? resolveScientificInterpretation(def, result, locale) : null),
+    [def, result, locale]
+  );
+  const nextSteps = useMemo(() => resolveNextSteps(def, locale), [def, locale]);
+  const reportModel = useMemo(
+    () =>
+      result
+        ? buildDoctorReportModel({
+            def,
+            result,
+            locale,
+            series: primarySeries,
+            isDemoHistory: !(canPersist && isAuthenticated),
+            includePersonalConsent,
+            participantLabel,
+            userObservations,
+            generatedAtIso: measuredAtIso,
+          })
+        : null,
+    [
+      def,
+      result,
+      locale,
+      primarySeries,
+      canPersist,
+      isAuthenticated,
+      includePersonalConsent,
+      participantLabel,
+      userObservations,
+      measuredAtIso,
+    ]
   );
 
   return (
@@ -302,75 +357,75 @@ export default function ToolRunner({
         </section>
       )}
 
-      {step === 'result' && result && (
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4" data-testid="tool-result">
-          <h2 ref={headingRef} tabIndex={-1} className="text-xl font-bold text-slate-900 outline-none">
-            {t.result}
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {result.metrics.map((m) => (
-              <div
-                key={m.key}
-                className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
-                data-testid={`metric-${m.key}`}
-              >
-                <p className="text-xs text-slate-600">
-                  {def.scoring.metrics.find((x) => x.key === m.key)?.label[locale]}
-                </p>
-                <p className="text-3xl font-extrabold text-[#1B3B2B]">
-                  {m.display}
-                  <span className="text-sm font-medium text-slate-500">
-                    {' '}
-                    / {m.max} ({m.min}–{m.max})
-                  </span>
-                </p>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-slate-600">{t.noInterp}</p>
+      {step === 'result' && result && interpretation && reportModel && (
+        <div className="space-y-4" data-testid="tool-result">
+          <div className="space-y-4 print:hidden">
+            <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
+              {t.result}
+            </h2>
 
-          <div className="flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
-              data-testid="tool-repeat"
-              onClick={repeat}
-              className="min-h-[44px] px-5 rounded-2xl border border-[#1B3B2B] text-[#1B3B2B] text-sm font-semibold"
-            >
-              {t.repeat}
-            </button>
-            {canPersist && isAuthenticated ? (
-              <button
-                type="button"
-                data-testid="tool-save"
-                disabled={saving}
-                onClick={save}
-                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
-              >
-                {saving ? t.saving : t.save}
-              </button>
-            ) : mode === 'PUBLIC' && !isAuthenticated ? (
-              <Link
-                href="/login"
-                className="min-h-[44px] px-5 rounded-2xl border border-slate-300 text-slate-800 text-sm font-semibold inline-flex items-center"
-              >
-                {t.signIn}
-              </Link>
-            ) : (
-              <span className="text-xs text-slate-500 self-center">{t.saveOff}</span>
-            )}
+            <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
+            <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
+            <ToolLimitationsCard def={def} locale={locale} />
+            <NextStepsCard nextSteps={nextSteps} locale={locale} />
+
+            <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  type="button"
+                  data-testid="tool-repeat"
+                  onClick={repeat}
+                  className="min-h-[44px] px-5 rounded-2xl border border-[#1B3B2B] text-[#1B3B2B] text-sm font-semibold"
+                >
+                  {t.repeat}
+                </button>
+                {canPersist && isAuthenticated ? (
+                  <button
+                    type="button"
+                    data-testid="tool-save"
+                    disabled={saving}
+                    onClick={save}
+                    className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
+                  >
+                    {saving ? t.saving : t.save}
+                  </button>
+                ) : mode === 'PUBLIC' && !isAuthenticated ? (
+                  <Link
+                    href="/login"
+                    className="min-h-[44px] px-5 rounded-2xl border border-slate-300 text-slate-800 text-sm font-semibold inline-flex items-center"
+                  >
+                    {t.signIn}
+                  </Link>
+                ) : (
+                  <span className="text-xs text-slate-500 self-center">{t.saveOff}</span>
+                )}
+              </div>
+              {feedback && (
+                <p
+                  role="status"
+                  className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
+                >
+                  {feedback.text}
+                </p>
+              )}
+            </div>
+
+            <UserObservationsInput
+              locale={locale}
+              includeInReport={includePersonalConsent}
+              onIncludeChange={setIncludePersonalConsent}
+              participantLabel={participantLabel}
+              onParticipantLabelChange={setParticipantLabel}
+              observations={userObservations}
+              onObservationsChange={setUserObservations}
+            />
           </div>
-          {feedback && (
-            <p
-              role="status"
-              className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
-            >
-              {feedback.text}
-            </p>
-          )}
-        </section>
+
+          <DoctorReportActions model={reportModel} />
+        </div>
       )}
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4" data-testid="tool-history">
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 print:hidden" data-testid="tool-history">
         <h2 className="text-lg font-bold text-slate-900">{t.history}</h2>
         {canPersist && isAuthenticated ? (
           <>

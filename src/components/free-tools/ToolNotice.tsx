@@ -23,7 +23,7 @@ export default function ToolNotice({ def, locale }: { def: FreeToolDefinition; l
   return (
     <aside
       aria-label={ru ? 'Информация об инструменте' : 'Tool information'}
-      className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 text-sm text-slate-700"
+      className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 text-sm text-slate-700 print:hidden"
       data-testid="tool-notice"
     >
       {def.isSynthetic && (
