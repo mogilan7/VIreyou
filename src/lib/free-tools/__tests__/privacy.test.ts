@@ -96,6 +96,11 @@ describe('DEV-TOOLS-001 — FREE FOREVER (no ads, paywall, paid CTA, subscriptio
     expect(actions).not.toMatch(/input\.(score|metrics|sum|mean)/);
     expect(actions).toContain('scoreTool(def, input.answers)');
   });
+  it('R16: ToolRunner does not import or bundle PDF/print/observations UI while keeping pdf-builder in repo', () => {
+    const runner = read('src/components/free-tools/ToolRunner.tsx');
+    expect(runner).not.toMatch(/DoctorReportActions|UserObservationsInput|pdf-builder|buildDoctorReportModel/);
+    expect(fs.existsSync(path.join(root, 'src/lib/free-tools/pdf-builder.ts'))).toBe(true);
+  });
 });
 
 describe('DEV-TOOLS-001 — isolation of synthetic rows from general test_results reads', () => {

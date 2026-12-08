@@ -11,13 +11,10 @@ import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale, ToolScoreR
 import QuantitativeResultCard from './QuantitativeResultCard';
 import ScientificInterpretationCard from './ScientificInterpretationCard';
 import NextStepsCard from './NextStepsCard';
-import PracticalGuidanceCard from './PracticalGuidanceCard';
-import UserObservationsInput from './UserObservationsInput';
-import DoctorReportActions from './DoctorReportActions';
+import { AnswerProfileCard, AnswerSummaryCard, NextStepsCombinedCard } from './PracticalGuidanceCard';
 import RetentionHistoryCard from './RetentionHistoryCard';
 import { buildAnswerProfile } from '@/lib/free-tools/summary';
 import {
-  buildDoctorReportModel,
   resolveNextSteps,
   resolveScientificInterpretation,
 } from '@/lib/free-tools/report';
@@ -97,9 +94,6 @@ export default function ToolRunner({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
-  const [includePersonalConsent, setIncludePersonalConsent] = useState(false);
-  const [participantLabel, setParticipantLabel] = useState('');
-  const [userObservations, setUserObservations] = useState('');
   const [measuredAtIso, setMeasuredAtIso] = useState<string | undefined>(undefined);
   const started = useRef(false);
   const completedOnce = useRef(false);
@@ -156,9 +150,6 @@ export default function ToolRunner({
     setIndex(0);
     setResult(null);
     setFeedback(null);
-    setIncludePersonalConsent(false);
-    setParticipantLabel('');
-    setUserObservations('');
     setMeasuredAtIso(undefined);
     setStep('intro');
   };
@@ -195,11 +186,6 @@ export default function ToolRunner({
     [def.isSynthetic, canPersist, locale]
   );
 
-  const activeSeries = canPersist && isAuthenticated ? historySeries : demoSeries;
-  const primarySeries = activeSeries.find(
-    (s) => s.instrumentVersion === def.instrumentVersion && s.languageVersion === ad.languageVersion
-  ) || activeSeries[0];
-
   const answerProfile = useMemo(() => {
     if (!result || answers.some((a) => a === null)) return null;
     return buildAnswerProfile(def, answers as number[], locale);
@@ -210,36 +196,6 @@ export default function ToolRunner({
     [def, result, locale]
   );
   const nextSteps = useMemo(() => resolveNextSteps(def, locale), [def, locale]);
-  const reportModel = useMemo(
-    () =>
-      result
-        ? buildDoctorReportModel({
-            def,
-            result,
-            locale,
-            series: primarySeries,
-            isDemoHistory: !(canPersist && isAuthenticated),
-            answerProfile,
-            includePersonalConsent,
-            participantLabel,
-            userObservations,
-            generatedAtIso: measuredAtIso,
-          })
-        : null,
-    [
-      def,
-      result,
-      locale,
-      primarySeries,
-      canPersist,
-      isAuthenticated,
-      answerProfile,
-      includePersonalConsent,
-      participantLabel,
-      userObservations,
-      measuredAtIso,
-    ]
-  );
 
   return (
     <div className="space-y-6" data-testid="tool-runner" data-mode={mode}>
@@ -370,74 +326,62 @@ export default function ToolRunner({
         </section>
       )}
 
-      {step === 'result' && result && interpretation && reportModel && (
+      {step === 'result' && result && interpretation && (
         <div className="space-y-4" data-testid="tool-result">
-          <div className="space-y-4 print:hidden">
-            <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
-              {t.result}
-            </h2>
+          <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
+            {t.result}
+          </h2>
 
-            {/* 1–2. Quantitative score & visual scale */}
-            <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
+          {/* R16 #1: Что показал опрос */}
+          {answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} />}
 
-            {/* 3–5. Individual descriptive summary, per-item profile & combined next steps */}
-            {answerProfile && <PracticalGuidanceCard profile={answerProfile} locale={locale} />}
+          {/* R16 #2: Количественный результат */}
+          <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
 
-            {/* Approved scientific contract interpretation & next steps (hidden for unapproved/demo tools) */}
-            {!def.isSynthetic && interpretation.approved && (
-              <>
-                <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
-                {nextSteps.approved && <NextStepsCard nextSteps={nextSteps} locale={locale} />}
-              </>
-            )}
-          </div>
+          {/* R16 #3: Индивидуальный профиль ответов */}
+          {answerProfile && <AnswerProfileCard profile={answerProfile} locale={locale} />}
 
-          {/* 6. Doctor report (PDF & Print) directly after meaningful result */}
-          <DoctorReportActions model={reportModel} />
+          {/* R16 #4: Что можно сделать дальше (включая вопросы врачу) */}
+          {answerProfile && <NextStepsCombinedCard profile={answerProfile} locale={locale} />}
 
-          <div className="space-y-4 print:hidden">
-            {/* 7. Voluntary observations & repeat / save actions */}
-            <UserObservationsInput
-              locale={locale}
-              includeInReport={includePersonalConsent}
-              onIncludeChange={setIncludePersonalConsent}
-              participantLabel={participantLabel}
-              onParticipantLabelChange={setParticipantLabel}
-              observations={userObservations}
-              onObservationsChange={setUserObservations}
-            />
+          {/* Approved scientific contract interpretation & next steps (hidden for unapproved/demo tools) */}
+          {!def.isSynthetic && interpretation.approved && (
+            <>
+              <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
+              {nextSteps.approved && <NextStepsCard nextSteps={nextSteps} locale={locale} />}
+            </>
+          )}
 
-            <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3">
-              <div className="flex flex-col sm:flex-row gap-3">
+          <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                data-testid="tool-repeat"
+                onClick={repeat}
+                className="min-h-[44px] px-5 rounded-2xl border border-[#1B3B2B] text-[#1B3B2B] text-sm font-semibold"
+              >
+                {t.repeat}
+              </button>
+              {canPersist && isAuthenticated && (
                 <button
                   type="button"
-                  data-testid="tool-repeat"
-                  onClick={repeat}
-                  className="min-h-[44px] px-5 rounded-2xl border border-[#1B3B2B] text-[#1B3B2B] text-sm font-semibold"
+                  data-testid="tool-save"
+                  disabled={saving}
+                  onClick={save}
+                  className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
                 >
-                  {t.repeat}
+                  {saving ? t.saving : t.save}
                 </button>
-                {canPersist && isAuthenticated && (
-                  <button
-                    type="button"
-                    data-testid="tool-save"
-                    disabled={saving}
-                    onClick={save}
-                    className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
-                  >
-                    {saving ? t.saving : t.save}
-                  </button>
-                )}
-              </div>
-              {feedback && (
-                <p
-                  role="status"
-                  className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
-                >
-                  {feedback.text}
-                </p>
               )}
             </div>
+            {feedback && (
+              <p
+                role="status"
+                className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
+              >
+                {feedback.text}
+              </p>
+            )}
           </div>
         </div>
       )}
