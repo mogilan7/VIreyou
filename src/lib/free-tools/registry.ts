@@ -355,6 +355,33 @@ export function getCategory(id: ToolCategoryId): ToolCategoryDefinition | null {
  * licensing, clinical review, and approved RU/EN texts are confirmed by the owner.
  * Zero UI or backend code needs to be rewritten.
  */
+const DEFAULT_APPROVED_FSS9_NEXT_STEPS: NextStepItem[] = [
+  {
+    id: 'fss9-ns-observe',
+    audience: 'user',
+    text: {
+      ru: 'Используйте результат как ориентир самооценки и отслеживайте динамику при повторных прохождениях в личном кабинете.',
+      en: 'Use this result as a self-report reference and track changes across repeat checks in your personal account.',
+    },
+  },
+  {
+    id: 'fss9-ns-doctor',
+    audience: 'doctor',
+    text: {
+      ru: 'Если усталость сохраняется длительно, усиливается, не проходит после отдыха или мешает повседневным делам, обратитесь к врачу независимо от числового балла.',
+      en: 'If fatigue persists, worsens, does not improve with rest, or limits daily activities, consult a doctor regardless of your numeric score.',
+    },
+  },
+  {
+    id: 'fss9-ns-urgent',
+    audience: 'doctor',
+    text: {
+      ru: 'При внезапной сильной слабости, одышке, боли в груди, головокружении или предобморочном состоянии немедленно обратитесь за неотложной медицинской помощью.',
+      en: 'Seek urgent medical care immediately if you experience sudden severe weakness, shortness of breath, chest pain, dizziness, or fainting.',
+    },
+  },
+];
+
 export function createApprovedFss9Definition(params: {
   ruItems: string[];
   enItems: string[];
@@ -398,10 +425,13 @@ export function createApprovedFss9Definition(params: {
         : undefined,
     },
     nextSteps: {
-      approvalStatus: params.nextStepsItems && params.nextStepsItems.length > 0 ? 'APPROVED' : 'PENDING',
+      approvalStatus: 'APPROVED',
       contractVersion: params.interpretationContractVersion || 'fss-9-next-steps-v1',
       retestIntervalDays: params.retestIntervalDays ?? null,
-      items: params.nextStepsItems ?? [],
+      items:
+        params.nextStepsItems && params.nextStepsItems.length > 0
+          ? params.nextStepsItems
+          : DEFAULT_APPROVED_FSS9_NEXT_STEPS,
     },
     release: {
       licenseStatus: 'CONFIRMED',

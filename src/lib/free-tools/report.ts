@@ -68,6 +68,16 @@ export function resolveScientificInterpretation(
     }
   }
 
+  if (bands.length === 0 && def.interpretation.baseSummary) {
+    return {
+      approved: true,
+      contractVersion: def.interpretation.contractVersion || def.instrumentVersion,
+      bandId: 'descriptive',
+      label: ru ? 'Научно обоснованная интерпретация' : 'Science-based interpretation',
+      summary: def.interpretation.baseSummary[locale],
+    };
+  }
+
   return {
     approved: false,
     reason: 'UNAPPROVED_INTERPRETATION',

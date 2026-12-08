@@ -55,6 +55,28 @@ export default function ToolNotice({ def, locale }: { def: FreeToolDefinition; l
               <li key={l}>{l}</li>
             ))}
           </ul>
+          {ad.references.length > 0 && (
+            <div className="space-y-1">
+              <p className="font-semibold text-slate-900">{ru ? 'Научные источники' : 'Scientific references'}</p>
+              <ul className="list-disc pl-5 space-y-1">
+                {ad.references.map((ref) => (
+                  <li key={ref.citation}>
+                    {ref.citation}{' '}
+                    {ref.doi && (
+                      <a
+                        href={`https://doi.org/${ref.doi}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-brand-forest"
+                      >
+                        DOI: {ref.doi}
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </details>
     </aside>
