@@ -5,6 +5,7 @@ import { cookies, headers } from 'next/headers'
 import { redirect } from '@/i18n/routing'
 import { createClient } from '@/utils/supabase/server'
 import { normalizePortalUtm } from '@/lib/analytics/attribution'
+import { resolveSafeAuthOrigin, sanitizeAuthNextPath } from '@/lib/auth/safe-origin'
 import fs from 'fs';
 
 const logPath = '/tmp/api-debug.log';
@@ -12,22 +13,20 @@ const logPath = '/tmp/api-debug.log';
 async function resolveOrigin(): Promise<string> {
     try {
         const hdrs = await headers();
-        const host = hdrs.get('x-forwarded-host') || hdrs.get('host');
-        if (host) {
-            const proto = hdrs.get('x-forwarded-proto') || (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https');
-            return `${proto}://${host}`;
-        }
+        return resolveSafeAuthOrigin({
+            forwardedHost: hdrs.get('x-forwarded-host'),
+            host: hdrs.get('host'),
+            forwardedProto: hdrs.get('x-forwarded-proto'),
+        });
     } catch {
-        // ignore header errors
+        return resolveSafeAuthOrigin({});
     }
-    return process.env.NEXT_PUBLIC_SITE_URL || 'https://vireyou.com';
 }
 
 function sanitizeNextPath(raw: FormDataEntryValue | null): string | null {
     if (typeof raw !== 'string') return null;
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('://')) return null;
-    return trimmed;
+    const sanitized = sanitizeAuthNextPath(raw, '');
+    return sanitized || null;
 }
 
 export async function login(formData: FormData, locale: string) {

@@ -4,12 +4,12 @@ import { createClient } from '@/utils/supabase/server';
 import prisma from '@/lib/prisma';
 import { normalizePortalUtm, buildPortalToBotUrl } from '@/lib/analytics/attribution';
 import { verifySignedInternalCookie } from '@/lib/analytics/internal-auth';
+import { resolveSafeAuthOrigin, sanitizeAuthNextPath } from '@/lib/auth/safe-origin';
 
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url);
     const code = searchParams.get('code');
-    const rawNext = searchParams.get('next') ?? '/cabinet';
-    const next = (rawNext.startsWith('/') && !rawNext.startsWith('//')) ? rawNext : '/cabinet';
+    const next = sanitizeAuthNextPath(searchParams.get('next'), '/cabinet');
 
     if (code) {
         const supabase = await createClient();
@@ -92,10 +92,12 @@ export async function GET(request: Request) {
                 console.warn('[AUTH CALLBACK] User sync / attribution warning:', syncErr);
             }
 
-            const forwardedHost = request.headers.get('x-forwarded-host');
-            const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
-            const requestOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : origin;
-            const siteUrl = requestOrigin || process.env.NEXT_PUBLIC_SITE_URL || origin;
+            const siteUrl = resolveSafeAuthOrigin({
+                forwardedHost: request.headers.get('x-forwarded-host'),
+                host: request.headers.get('host'),
+                forwardedProto: request.headers.get('x-forwarded-proto'),
+                requestOrigin: origin,
+            });
 
             if (next === '/cabinet') {
                 // Сохраняем маркетинговую атрибуцию при переходе в Telegram-бот (без PII)
@@ -108,8 +110,11 @@ export async function GET(request: Request) {
     }
 
     // If there's no code or an error occurred, redirect to login page with an error
-    const forwardedHost = request.headers.get('x-forwarded-host');
-    const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
-    const siteUrl = (forwardedHost ? `${forwardedProto}://${forwardedHost}` : origin) || process.env.NEXT_PUBLIC_SITE_URL || origin;
+    const siteUrl = resolveSafeAuthOrigin({
+        forwardedHost: request.headers.get('x-forwarded-host'),
+        host: request.headers.get('host'),
+        forwardedProto: request.headers.get('x-forwarded-proto'),
+        requestOrigin: origin,
+    });
     return NextResponse.redirect(`${siteUrl}/login?error=auth_callback_failed`);
 }
