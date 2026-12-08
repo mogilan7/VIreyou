@@ -86,18 +86,28 @@ export function buildAnswerProfile(
   let narrative: string;
   if (isUniform) {
     const optText = items[0]?.optionLabel || String(minScore);
-    narrative = ru
-      ? `За ${ad.recallPeriod.toLowerCase()} вы оценили все ${def.itemCount} проявлений одинаково: «${optText}» (${minScore} из 7). Это говорит об однородном профиле ответов без выраженного перекоса в сторону отдельных ситуаций.`
-      : `Over the ${ad.recallPeriod.toLowerCase()}, you rated all ${def.itemCount} items identically: "${optText}" (${minScore} of 7). This reflects a uniform response profile across all situations.`;
+    narrative =
+      def.scaleMode === 'agreement'
+        ? ru
+          ? `За ${ad.recallPeriod.toLowerCase()} вы оценили согласие со всеми ${def.itemCount} утверждениями одинаково: «${optText}» (${minScore} из 7).`
+          : `Over the ${ad.recallPeriod.toLowerCase()}, you rated agreement identically across all ${def.itemCount} statements: "${optText}" (${minScore} of 7).`
+        : ru
+          ? `За ${ad.recallPeriod.toLowerCase()} вы оценили все ${def.itemCount} проявлений одинаково: «${optText}» (${minScore} из 7). Это говорит об однородном профиле ответов без выраженного перекоса в сторону отдельных ситуаций.`
+          : `Over the ${ad.recallPeriod.toLowerCase()}, you rated all ${def.itemCount} items identically: "${optText}" (${minScore} of 7). This reflects a uniform response profile across all situations.`;
   } else {
     const topPhrase = joinAllLabels(mostFrequent.map((i) => i.label), locale);
     const lowPhrase = joinAllLabels(leastFrequent.map((i) => i.label), locale);
     const topOpt = mostFrequent[0]?.optionLabel || String(maxScore);
     const lowOpt = leastFrequent[0]?.optionLabel || String(minScore);
 
-    narrative = ru
-      ? `За ${ad.recallPeriod.toLowerCase()} чаще всего вы отмечали (${maxScore} из 7 — «${topOpt}»): ${topPhrase}. Реже всего встречались (${minScore} из 7 — «${lowOpt}»): ${lowPhrase}.`
-      : `Over the ${ad.recallPeriod.toLowerCase()}, you most often noted (${maxScore} of 7 — "${topOpt}"): ${topPhrase}. Less frequent (${minScore} of 7 — "${lowOpt}"): ${lowPhrase}.`;
+    narrative =
+      def.scaleMode === 'agreement'
+        ? ru
+          ? `За ${ad.recallPeriod.toLowerCase()} наибольшее согласие (${maxScore} из 7 — «${topOpt}») вы отметили по пунктам: ${topPhrase}. Наименьшее согласие (${minScore} из 7 — «${lowOpt}»): ${lowPhrase}.`
+          : `Over the ${ad.recallPeriod.toLowerCase()}, your highest agreement (${maxScore} of 7 — "${topOpt}") was for: ${topPhrase}. Lowest agreement (${minScore} of 7 — "${lowOpt}"): ${lowPhrase}.`
+        : ru
+          ? `За ${ad.recallPeriod.toLowerCase()} чаще всего вы отмечали (${maxScore} из 7 — «${topOpt}»): ${topPhrase}. Реже всего встречались (${minScore} из 7 — «${lowOpt}»): ${lowPhrase}.`
+          : `Over the ${ad.recallPeriod.toLowerCase()}, you most often noted (${maxScore} of 7 — "${topOpt}"): ${topPhrase}. Less frequent (${minScore} of 7 — "${lowOpt}"): ${lowPhrase}.`;
   }
 
   return {

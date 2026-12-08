@@ -1,9 +1,12 @@
 import type {
   FreeToolDefinition,
+  InterpretationBand,
+  NextStepItem,
   ToolCategoryDefinition,
   ToolCategoryId,
   ToolLocale,
   ToolAdaptation,
+  ToolReference,
 } from './types';
 
 /**
@@ -358,7 +361,22 @@ export function createApprovedFss9Definition(params: {
   licenseReference: string;
   ruLanguageVersion: string;
   enLanguageVersion: string;
+  ruInstructions?: string;
+  enInstructions?: string;
+  ruRecallPeriod?: string;
+  enRecallPeriod?: string;
+  ruItemLabels?: string[];
+  enItemLabels?: string[];
   interpretationContractVersion?: string;
+  interpretationBands?: InterpretationBand[];
+  nextStepsItems?: NextStepItem[];
+  retestIntervalDays?: number | null;
+  ruAuthors?: string;
+  enAuthors?: string;
+  ruCopyrightNotice?: string;
+  enCopyrightNotice?: string;
+  ruReferences?: ToolReference[];
+  enReferences?: ToolReference[];
   enableThresholdForPublic?: boolean;
 }): FreeToolDefinition {
   if (params.ruItems.length !== 9 || params.enItems.length !== 9) {
@@ -371,12 +389,19 @@ export function createApprovedFss9Definition(params: {
       policy: 'approved',
       approvalStatus: 'APPROVED',
       contractVersion: params.interpretationContractVersion || 'fss-9-interp-approved-v1',
+      ...(params.interpretationBands ? { bands: params.interpretationBands } : {}),
       researchThreshold: FSS9_VALIDATED_CONTRACT.interpretation.researchThreshold
         ? {
             ...FSS9_VALIDATED_CONTRACT.interpretation.researchThreshold,
             enabledForGeneralPublic: Boolean(params.enableThresholdForPublic),
           }
         : undefined,
+    },
+    nextSteps: {
+      approvalStatus: params.nextStepsItems && params.nextStepsItems.length > 0 ? 'APPROVED' : 'PENDING',
+      contractVersion: params.interpretationContractVersion || 'fss-9-next-steps-v1',
+      retestIntervalDays: params.retestIntervalDays ?? null,
+      items: params.nextStepsItems ?? [],
     },
     release: {
       licenseStatus: 'CONFIRMED',
@@ -392,6 +417,12 @@ export function createApprovedFss9Definition(params: {
         languageRightsStatus: 'CONFIRMED',
         licenseReference: params.licenseReference,
         items: params.ruItems,
+        ...(params.ruInstructions ? { instructions: params.ruInstructions } : {}),
+        ...(params.ruRecallPeriod ? { recallPeriod: params.ruRecallPeriod } : {}),
+        ...(params.ruItemLabels ? { itemLabels: params.ruItemLabels } : {}),
+        ...(params.ruAuthors ? { authors: params.ruAuthors } : {}),
+        ...(params.ruCopyrightNotice ? { copyrightNotice: params.ruCopyrightNotice } : {}),
+        ...(params.ruReferences ? { references: params.ruReferences } : {}),
       },
       en: {
         ...FSS9_VALIDATED_CONTRACT.adaptations.en,
@@ -399,6 +430,12 @@ export function createApprovedFss9Definition(params: {
         languageRightsStatus: 'CONFIRMED',
         licenseReference: params.licenseReference,
         items: params.enItems,
+        ...(params.enInstructions ? { instructions: params.enInstructions } : {}),
+        ...(params.enRecallPeriod ? { recallPeriod: params.enRecallPeriod } : {}),
+        ...(params.enItemLabels ? { itemLabels: params.enItemLabels } : {}),
+        ...(params.enAuthors ? { authors: params.enAuthors } : {}),
+        ...(params.enCopyrightNotice ? { copyrightNotice: params.enCopyrightNotice } : {}),
+        ...(params.enReferences ? { references: params.enReferences } : {}),
       },
     },
   };

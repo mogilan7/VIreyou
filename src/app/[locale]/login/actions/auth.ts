@@ -1,13 +1,27 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { redirect } from '@/i18n/routing'
 import { createClient } from '@/utils/supabase/server'
 import { normalizePortalUtm } from '@/lib/analytics/attribution'
 import fs from 'fs';
 
 const logPath = '/tmp/api-debug.log';
+
+async function resolveOrigin(): Promise<string> {
+    try {
+        const hdrs = await headers();
+        const host = hdrs.get('x-forwarded-host') || hdrs.get('host');
+        if (host) {
+            const proto = hdrs.get('x-forwarded-proto') || (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https');
+            return `${proto}://${host}`;
+        }
+    } catch {
+        // ignore header errors
+    }
+    return process.env.NEXT_PUBLIC_SITE_URL || 'https://vireyou.com';
+}
 
 function sanitizeNextPath(raw: FormDataEntryValue | null): string | null {
     if (typeof raw !== 'string') return null;
@@ -72,9 +86,10 @@ export async function signup(formData: FormData) {
     }
 
     const rawNext = sanitizeNextPath(formData.get('next'));
+    const origin = await resolveOrigin();
     const callbackUrl = rawNext
-        ? `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback?next=${encodeURIComponent(rawNext)}`
-        : `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback`;
+        ? `${origin}/api/auth/callback?next=${encodeURIComponent(rawNext)}`
+        : `${origin}/api/auth/callback`;
 
     log(`Attempt for email: ${data.email}`);
     const { error } = await supabase.auth.signUp({
@@ -111,8 +126,9 @@ export async function resetPasswordForEmail(formData: FormData) {
     const email = formData.get('email') as string
 
     log(`Attempt for email: ${email}`);
+    const origin = await resolveOrigin();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback?next=/update-password`,
+        redirectTo: `${origin}/api/auth/callback?next=/update-password`,
     })
 
     if (error) {

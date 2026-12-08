@@ -92,8 +92,10 @@ export async function GET(request: Request) {
                 console.warn('[AUTH CALLBACK] User sync / attribution warning:', syncErr);
             }
 
-            const isLocalEnv = process.env.NODE_ENV === 'development';
-            const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || origin;
+            const forwardedHost = request.headers.get('x-forwarded-host');
+            const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
+            const requestOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : origin;
+            const siteUrl = requestOrigin || process.env.NEXT_PUBLIC_SITE_URL || origin;
 
             if (next === '/cabinet') {
                 // Сохраняем маркетинговую атрибуцию при переходе в Telegram-бот (без PII)
@@ -101,15 +103,13 @@ export async function GET(request: Request) {
                 return NextResponse.redirect(botUrl);
             }
 
-            if (isLocalEnv) {
-                return NextResponse.redirect(`${origin}${next}`);
-            } else {
-                return NextResponse.redirect(`${siteUrl}${next}`);
-            }
+            return NextResponse.redirect(`${siteUrl}${next}`);
         }
     }
 
     // If there's no code or an error occurred, redirect to login page with an error
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || origin;
+    const forwardedHost = request.headers.get('x-forwarded-host');
+    const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
+    const siteUrl = (forwardedHost ? `${forwardedProto}://${forwardedHost}` : origin) || process.env.NEXT_PUBLIC_SITE_URL || origin;
     return NextResponse.redirect(`${siteUrl}/login?error=auth_callback_failed`);
 }

@@ -205,7 +205,7 @@ export default function HistoryChart({
                       }}
                     />
                     <Line
-                      type="monotone"
+                      type="linear"
                       dataKey="value"
                       stroke="#1B3B2B"
                       strokeWidth={2.5}

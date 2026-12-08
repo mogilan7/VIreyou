@@ -2,7 +2,7 @@ import type { HistorySeries } from './history';
 import { formatToolNumber } from './summary';
 import type { FreeToolDefinition, MetricDefinition, ScoreDirection, ToolLocale } from './types';
 
-export const SHORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type DynamicsTone = 'favorable' | 'unfavorable' | 'neutral';
 export type DynamicsScenario = 'empty' | 'single' | 'decreased' | 'increased' | 'unchanged' | 'mixed';
@@ -302,12 +302,14 @@ export function analyzeSeriesDynamics(
   const latest = points[points.length - 1];
   const deltaFromPrevious = Number((latest.value - prev.value).toFixed(primaryMetric.decimals));
   const deltaFromFirst = Number((latest.value - first.value).toFixed(primaryMetric.decimals));
-  const isShortInterval = latest.timestamp - prev.timestamp < SHORT_INTERVAL_MS;
+  const recallPeriod = def.adaptations[locale].recallPeriod;
+  const sameDayLatest = getDateKey(latest.timestamp, timeZone) === getDateKey(prev.timestamp, timeZone);
+  const isShortInterval = sameDayLatest || latest.timestamp - prev.timestamp < SEVEN_DAYS_MS;
 
   const shortIntervalNote = isShortInterval
     ? ru
-      ? 'Повторное измерение выполнено в течение короткого интервала (менее 24 часов). Такая разница отражает кратковременную вариативность ответов и не должна рассматриваться как изменение состояния здоровья.'
-      : 'This repeat check was completed within a short interval (under 24 hours). The difference reflects short-term response variation and should not be interpreted as a change in health status.'
+      ? `Повторное прохождение выполнено в короткий срок относительно периода оценки методики («${recallPeriod}»). Краткосрочное изменение ответов не следует трактовать как улучшение или ухудшение состояния здоровья.`
+      : `This repeat check was completed within a short interval relative to the instrument's recall period ("${recallPeriod}"). Short-term changes in answers should not be interpreted as health improvement or deterioration.`
     : null;
 
   // Detect mixed multi-point trajectory (both upward and downward consecutive steps).
@@ -331,8 +333,9 @@ export function analyzeSeriesDynamics(
     scenario = 'unchanged';
   }
 
-  const effectiveDeltaForTone = isMixed ? deltaFromFirst : deltaFromPrevious;
-  const tone = isMixed && deltaFromFirst === 0 ? 'neutral' : resolveTone(effectiveDeltaForTone, direction);
+  // HISTORY-R02: Mixed trajectory is always neutral color.
+  const tone: DynamicsTone =
+    scenario === 'mixed' ? 'neutral' : resolveTone(deltaFromPrevious, direction);
 
   const fatigue = isFatigueTool(def);
   let badgeLabel: string;
@@ -362,9 +365,17 @@ export function analyzeSeriesDynamics(
   } else if (scenario === 'unchanged') {
     badgeLabel = ru ? 'Без изменений' : 'Unchanged';
     headline = ru ? 'Показатель без изменений' : 'Score unchanged';
+    const vsFirstNoteRu =
+      points.length >= 3 && deltaFromFirst !== 0
+        ? ` По сравнению с первым измерением суммарный показатель ${deltaFromFirst < 0 ? 'снизился' : 'вырос'} на ${formatToolNumber(Math.abs(deltaFromFirst), primaryMetric.decimals, locale)} ${pluralizePointsRu(Math.abs(deltaFromFirst))} (с ${first.displayValue} до ${latest.displayValue}).`
+        : '';
+    const vsFirstNoteEn =
+      points.length >= 3 && deltaFromFirst !== 0
+        ? ` Compared with your first check, total score ${deltaFromFirst < 0 ? 'decreased' : 'increased'} by ${formatToolNumber(Math.abs(deltaFromFirst), primaryMetric.decimals, locale)} points (from ${first.displayValue} to ${latest.displayValue}).`
+        : '';
     narrative = ru
-      ? `Суммарный показатель остался на уровне ${latest.displayValue}${latest.secondaryDisplay ? ` (средний показатель — ${latest.secondaryDisplay})` : ''}.`
-      : `Total score remained at ${latest.displayValue}${latest.secondaryDisplay ? ` (mean score — ${latest.secondaryDisplay})` : ''}.`;
+      ? `Относительно предыдущего измерения суммарный показатель остался на уровне ${latest.displayValue}${latest.secondaryDisplay ? ` (средний показатель — ${latest.secondaryDisplay})` : ''}.${vsFirstNoteRu}`
+      : `Compared with the previous check, total score remained at ${latest.displayValue}${latest.secondaryDisplay ? ` (mean score — ${latest.secondaryDisplay})` : ''}.${vsFirstNoteEn}`;
   } else if (scenario === 'decreased') {
     const absDelta = Math.abs(deltaFromPrevious);
     const absStr = formatToolNumber(absDelta, primaryMetric.decimals, locale);
@@ -378,9 +389,17 @@ export function analyzeSeriesDynamics(
       fatigue && direction === 'lower_is_better'
         ? ru ? 'Меньшая выраженность усталости по самооценке' : 'Lower self-reported fatigue'
         : ru ? 'Снижение показателя по самооценке' : 'Lower self-reported score';
+    const vsFirstNoteRu =
+      points.length >= 3
+        ? ` По сравнению с первым измерением показатель изменился с ${first.displayValue} до ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
+        : '';
+    const vsFirstNoteEn =
+      points.length >= 3
+        ? ` Compared with your first check, the score changed from ${first.displayValue} to ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
+        : '';
     narrative = ru
-      ? `Суммарный показатель снизился на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}`
-      : `Total score decreased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}`;
+      ? `Суммарный показатель снизился на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}${vsFirstNoteRu}`
+      : `Total score decreased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'снизился', 'decreased')}${vsFirstNoteEn}`;
   } else {
     const absDelta = Math.abs(deltaFromPrevious);
     const absStr = formatToolNumber(absDelta, primaryMetric.decimals, locale);
@@ -394,9 +413,17 @@ export function analyzeSeriesDynamics(
       fatigue && direction === 'lower_is_better'
         ? ru ? 'Более выраженная усталость по самооценке' : 'Higher self-reported fatigue'
         : ru ? 'Повышение показателя по самооценке' : 'Higher self-reported score';
+    const vsFirstNoteRu =
+      points.length >= 3
+        ? ` По сравнению с первым измерением показатель изменился с ${first.displayValue} до ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
+        : '';
+    const vsFirstNoteEn =
+      points.length >= 3
+        ? ` Compared with your first check, the score changed from ${first.displayValue} to ${latest.displayValue} (${formatSignedDelta(deltaFromFirst, primaryMetric.decimals, locale)}).`
+        : '';
     narrative = ru
-      ? `Суммарный показатель вырос на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}`
-      : `Total score increased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}`;
+      ? `Суммарный показатель вырос на ${absStr} ${pluralizePointsRu(absDelta)}, с ${prev.displayValue} до ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}${vsFirstNoteRu}`
+      : `Total score increased by ${absStr} points, from ${prev.displayValue} to ${latest.displayValue}.${secClause(prev, latest, 'вырос', 'increased')}${vsFirstNoteEn}`;
   }
 
   return {

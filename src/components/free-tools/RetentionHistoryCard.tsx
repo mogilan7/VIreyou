@@ -22,6 +22,8 @@ export default function RetentionHistoryCard({
   hasCurrentResult,
   onStartAuthSave,
   history,
+  historyError,
+  onRetryHistory,
   historySeries,
   demoSeries,
   onDelete,
@@ -33,6 +35,8 @@ export default function RetentionHistoryCard({
   hasCurrentResult?: boolean;
   onStartAuthSave?: () => void;
   history: SavedToolResultSummary[];
+  historyError?: string | null;
+  onRetryHistory?: () => void;
   historySeries: HistorySeries[];
   demoSeries: HistorySeries[];
   onDelete: (id: string) => void;
@@ -40,10 +44,12 @@ export default function RetentionHistoryCard({
   const ru = locale === 'ru';
   const promptTracked = useRef(false);
 
-  const showRetentionPrompt = !(canPersist && isAuthenticated);
+  const showGuestExample = !isAuthenticated;
+  const showSignedInNoPersist = isAuthenticated && !canPersist;
+  const showRealHistory = isAuthenticated && canPersist;
 
   useEffect(() => {
-    if (showRetentionPrompt && !promptTracked.current) {
+    if (showGuestExample && !promptTracked.current) {
       promptTracked.current = true;
       trackFreeToolsEvent('save_prompt_view', {
         toolId: def.toolId,
@@ -52,7 +58,7 @@ export default function RetentionHistoryCard({
         locale,
       });
     }
-  }, [showRetentionPrompt, def.toolId, def.instrumentVersion, def.isSynthetic, locale]);
+  }, [showGuestExample, def.toolId, def.instrumentVersion, def.isSynthetic, locale]);
 
   const onCtaClick = () => {
     trackFreeToolsEvent('save_cta_click', {
@@ -70,11 +76,11 @@ export default function RetentionHistoryCard({
     >
       <div className="space-y-1">
         <h3 className="text-lg font-bold text-slate-900">
-          {showRetentionPrompt
-            ? ru ? 'Наблюдайте за своим самочувствием' : 'Track your wellbeing over time'
+          {showGuestExample
+            ? ru ? 'Пример персональной истории' : 'Example of personal history'
             : ru ? 'История измерений' : 'Measurement history'}
         </h3>
-        {showRetentionPrompt && (
+        {showGuestExample && (
           <p className="text-sm text-slate-600">
             {ru
               ? 'Сохраняйте результаты в личном кабинете, чтобы видеть изменения при повторных прохождениях и готовиться к разговору с врачом. Это бесплатно.'
@@ -83,8 +89,25 @@ export default function RetentionHistoryCard({
         )}
       </div>
 
-      {!showRetentionPrompt ? (
-        history.length === 0 ? (
+      {showRealHistory ? (
+        historyError ? (
+          <div
+            role="alert"
+            data-testid="history-load-error"
+            className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 space-y-2"
+          >
+            <p>{historyError}</p>
+            {onRetryHistory && (
+              <button
+                type="button"
+                onClick={onRetryHistory}
+                className="min-h-[38px] px-4 rounded-xl border border-red-300 bg-white text-red-800 text-xs font-semibold"
+              >
+                {ru ? 'Повторить загрузку' : 'Retry'}
+              </button>
+            )}
+          </div>
+        ) : history.length === 0 ? (
           <p className="text-sm text-slate-600" data-testid="history-empty-real">
             {ru
               ? 'У вас пока нет сохранённых измерений по этой методике. Сохраните текущий результат, чтобы начать личную историю.'
@@ -117,16 +140,22 @@ export default function RetentionHistoryCard({
             </ul>
           </>
         )
+      ) : showSignedInNoPersist ? (
+        <p className="text-sm text-slate-600" data-testid="history-persist-disabled">
+          {ru
+            ? 'Вы вошли в аккаунт, однако сохранение и персональная история отключены в текущем режиме.'
+            : 'You are signed in, but saving and personal history are disabled in the current mode.'}
+        </p>
       ) : (
         <div className="space-y-4">
           {demoSeries.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-2.5">
+              <p className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-2.5" data-testid="demo-history-notice">
                 {ru
-                  ? 'Пример графика динамики (демонстрационный шаблон — не ваши персональные данные).'
-                  : 'Example trend chart (demonstration sample — not your personal data).'}
+                  ? 'Вымышленные данные для примера возможностей личного кабинета — этот график не относится к вашему текущему результату.'
+                  : 'Fictional sample data demonstrating personal account features — this chart is not related to your current result.'}
               </p>
-              <HistoryChart def={def} locale={locale} series={demoSeries} />
+              <HistoryChart def={def} locale={locale} series={demoSeries} showSummaryCards={false} />
             </div>
           )}
 

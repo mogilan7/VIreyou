@@ -8,6 +8,8 @@ import { getIndexableToolPaths, getVisibleCatalog, isSyntheticPreviewEnvOpen } f
 import { resolveToolViewer } from '@/lib/free-tools/viewer';
 import type { ToolLocale } from '@/lib/free-tools/types';
 
+export const dynamic = 'force-dynamic';
+
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
   const indexable = getIndexableToolPaths().some((p) => p.startsWith(`/${locale}/tools/`));

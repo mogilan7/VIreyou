@@ -92,12 +92,14 @@ export default function ToolRunner({
   mode,
   canPersist,
   isAuthenticated,
+  userId,
 }: {
   def: FreeToolDefinition;
   locale: ToolLocale;
   mode: GateMode;
   canPersist: boolean;
   isAuthenticated: boolean;
+  userId?: string | null;
 }) {
   const t = T[locale];
   const ad = def.adaptations[locale];
@@ -112,6 +114,7 @@ export default function ToolRunner({
   const [savedConfirmed, setSavedConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [measuredAtIso, setMeasuredAtIso] = useState<string | undefined>(undefined);
   const started = useRef(false);
   const completedOnce = useRef(false);
@@ -129,16 +132,21 @@ export default function ToolRunner({
   const loadHistory = useCallback(async () => {
     if (!canPersist || !isAuthenticated) return;
     const res = await getFreeToolHistory(def.toolId, locale);
-    if (res.success) setHistory(res.items);
+    if (res.success) {
+      setHistory(res.items);
+      setHistoryError(null);
+    } else {
+      setHistoryError(res.error);
+    }
   }, [canPersist, isAuthenticated, def.toolId, locale]);
 
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
 
-  // Restore ephemeral draft after auth redirect without re-taking the questionnaire (004.2 / 004.3)
+  // Restore ephemeral draft after auth redirect without re-taking the questionnaire (004.2 / 004.4)
   useEffect(() => {
-    const draft = readPendingToolDraft(def.toolId);
+    const draft = readPendingToolDraft(def.toolId, Date.now(), userId ?? undefined);
     if (!draft) return;
     const out = scoreTool(def, draft.answers);
     if (!out.ok) {
@@ -150,7 +158,7 @@ export default function ToolRunner({
     setPendingNonce(draft.nonce);
     setMeasuredAtIso(new Date(draft.createdAtMs).toISOString());
     setStep('result');
-  }, [def]);
+  }, [def, userId]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -194,11 +202,23 @@ export default function ToolRunner({
 
   const startAuthSave = () => {
     if (!result || answers.some((a) => a === null)) return;
+    if (isAuthenticated) {
+      if (!canPersist) {
+        setFeedback({ type: 'err', text: t.saveOff });
+        return;
+      }
+      const el = document.querySelector('[data-testid="save-control-card"]');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const checkbox = document.querySelector<HTMLInputElement>('[data-testid="save-consent-checkbox"]');
+      checkbox?.focus();
+      return;
+    }
     savePendingToolDraft({
       toolId: def.toolId,
       slug: def.slug,
       locale,
       answers: answers as number[],
+      ownerKey: 'anon',
     });
     const nextUrl = `/${locale}/tools/${def.slug}?handoff=1`;
     window.location.assign(`/${locale}/login?next=${encodeURIComponent(nextUrl)}`);
@@ -255,8 +275,8 @@ export default function ToolRunner({
 
   const historySeries = useMemo(() => groupHistorySeries(history), [history]);
   const demoSeries = useMemo(
-    () => (def.isSynthetic && !canPersist ? groupHistorySeries(buildDemoSeries(locale)) : []),
-    [def.isSynthetic, canPersist, locale]
+    () => (!isAuthenticated && def.isSynthetic && !canPersist ? groupHistorySeries(buildDemoSeries(locale)) : []),
+    [isAuthenticated, def.isSynthetic, canPersist, locale]
   );
 
   const answerProfile = useMemo(() => {
@@ -406,7 +426,7 @@ export default function ToolRunner({
           </h2>
 
           {/* 1: Понятный вывод */}
-          {answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} />}
+          {answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} scaleMode={def.scaleMode} />}
 
           {/* 2: Количественный результат */}
           <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
@@ -514,6 +534,8 @@ export default function ToolRunner({
         hasCurrentResult={Boolean(result)}
         onStartAuthSave={startAuthSave}
         history={history}
+        historyError={historyError}
+        onRetryHistory={loadHistory}
         historySeries={historySeries}
         demoSeries={demoSeries}
         onDelete={remove}

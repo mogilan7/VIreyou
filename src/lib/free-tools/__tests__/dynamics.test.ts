@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { analyzeSeriesDynamics, getScoreDirection } from '../dynamics';
 import { groupHistorySeries } from '../history';
 import { evaluatePreventiveContext } from '../preventive';
-import { FATIGUE_RECOVERY_DEMO, FSS9_VALIDATED_CONTRACT } from '../registry';
+import { createApprovedFss9Definition, FATIGUE_RECOVERY_DEMO, FSS9_VALIDATED_CONTRACT } from '../registry';
+import { evaluatePublicationGate } from '../publication-gate';
+import { buildAnswerProfile } from '../summary';
 import type { FreeToolDefinition, SavedToolResultSummary } from '../types';
 
 function makePoint(id: string, sum: number, createdAt: string): SavedToolResultSummary {
@@ -90,7 +92,7 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     ]);
     const res = analyzeSeriesDynamics(FATIGUE_RECOVERY_DEMO, series, 'ru', { timeZone: 'UTC' });
     expect(res.scenario).toBe('mixed');
-    expect(res.tone).toBe('favorable'); // overall 38 -> 35 (-3)
+    expect(res.tone).toBe('neutral'); // HISTORY-R02: mixed trajectory is always neutral
     expect(res.deltaFromFirstDisplay).toBe('−3');
     expect(res.deltaFromPreviousDisplay).toBe('+6');
     expect(res.narrative).toContain('менялись в разные стороны');
@@ -117,7 +119,8 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     const res = analyzeSeriesDynamics(FATIGUE_RECOVERY_DEMO, series, 'ru', { timeZone: 'UTC' });
     expect(res.hasSameDayPoints).toBe(true);
     expect(res.isShortInterval).toBe(true);
-    expect(res.shortIntervalNote).toContain('менее 24 часов');
+    expect(res.shortIntervalNote).toContain('периода оценки методики');
+    expect(res.shortIntervalNote).not.toContain('24');
     expect(res.points[0].axisLabel).toContain('09:15');
     expect(res.points[1].axisLabel).toContain('18:45');
   });
@@ -209,6 +212,45 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     );
     expect(highRiskInput.suggestDoctorConsult).toBe(true);
     expect(highRiskInput.summaryText).toContain('Regardless of the numeric score');
+  });
+
+  it('FSS-R01: createApprovedFss9Definition wires approved RU/EN texts, bands, nextSteps, and agreement summary without touching locked contract', () => {
+    const approved = createApprovedFss9Definition({
+      ruItems: Array.from({ length: 9 }, (_, i) => `Утверждение ${i + 1}`),
+      enItems: Array.from({ length: 9 }, (_, i) => `Statement ${i + 1}`),
+      licenseReference: 'MAPI-APPROVED-2026',
+      ruLanguageVersion: 'ru-fss9-approved-v1',
+      enLanguageVersion: 'en-fss9-approved-v1',
+      ruRecallPeriod: 'Последние 7 дней',
+      enRecallPeriod: 'Past 7 days',
+      interpretationBands: [
+        {
+          id: 'low',
+          metricKey: 'sum',
+          min: 9,
+          max: 35,
+          label: { ru: 'Ниже порога 36', en: 'Below 36' },
+          summary: { ru: 'Суммарный балл ниже 36.', en: 'Total score below 36.' },
+        },
+      ],
+      nextStepsItems: [
+        {
+          id: 'ns-1',
+          audience: 'doctor',
+          text: { ru: 'Обсудить результат с врачом.', en: 'Discuss result with your doctor.' },
+        },
+      ],
+      retestIntervalDays: 14,
+    });
+
+    expect(evaluatePublicationGate({ def: approved, locale: 'ru', userId: 'u1' }).allowed).toBe(true);
+    expect(evaluatePublicationGate({ def: FSS9_VALIDATED_CONTRACT, locale: 'ru', userId: 'u1' }).allowed).toBe(false);
+    expect(approved.nextSteps?.approvalStatus).toBe('APPROVED');
+    expect(approved.interpretation.bands).toHaveLength(1);
+
+    const profile = buildAnswerProfile(approved, [2, 2, 5, 5, 5, 5, 5, 5, 5], 'ru');
+    expect(profile.narrative).toContain('наибольшее согласие');
+    expect(profile.narrative).not.toContain('чаще всего');
   });
 });
 

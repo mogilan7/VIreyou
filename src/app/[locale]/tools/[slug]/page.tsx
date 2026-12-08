@@ -12,6 +12,8 @@ import type { ToolLocale } from '@/lib/free-tools/types';
 
 type Params = Promise<{ locale: string; slug: string }>;
 
+export const dynamic = 'force-dynamic';
+
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { locale: raw, slug } = await params;
   const locale: ToolLocale = raw === 'en' ? 'en' : 'ru';
@@ -68,6 +70,7 @@ export default async function ToolPage({ params }: { params: Params }) {
         mode={gate.mode}
         canPersist={gate.canPersist}
         isAuthenticated={Boolean(viewer.userId)}
+        userId={viewer.userId}
       />
       <ToolNotice def={def} locale={locale} />
     </ToolsShell>
