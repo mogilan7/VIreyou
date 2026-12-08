@@ -2,7 +2,8 @@
 import { Link, usePathname } from "@/i18n/routing";
 import { User, Menu, X } from "lucide-react";
 import { useTranslations, useLocale } from "next-intl";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useContext } from "react";
+import { ToolsNavContext } from "@/components/free-tools/ToolsNavContext";
 
 interface NavLinksProps {
     mobile?: boolean;
@@ -14,6 +15,7 @@ interface NavLinksProps {
 }
 
 const NavLinks = ({ mobile = false, isCabinet, isSpecialist, t, tDashboard, setIsMenuOpen }: NavLinksProps) => {
+    const showTools = useContext(ToolsNavContext);
     if (isCabinet || isSpecialist) {
         const clientLinks = [
             { name: tDashboard('cDash'), href: "/cabinet" },
@@ -71,6 +73,16 @@ const NavLinks = ({ mobile = false, isCabinet, isSpecialist, t, tDashboard, setI
             >
                 {t('diagnostics')}
             </Link>
+            {showTools && (
+                <Link
+                    href="/tools"
+                    data-testid="nav-tools"
+                    onClick={() => setIsMenuOpen(false)}
+                    className={`hover:text-brand-leaf transition-all duration-200 ${mobile ? 'text-3xl font-serif py-4 w-full text-center text-brand-forest tracking-wide active:scale-95 active:opacity-70' : 'hover:text-brand-forest'}`}
+                >
+                    {t('tools')}
+                </Link>
+            )}
             <Link
                 href="/pricing"
                 onClick={() => setIsMenuOpen(false)}

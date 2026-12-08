@@ -1,0 +1,410 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from '@/i18n/routing';
+import { scoreTool } from '@/lib/free-tools/scoring';
+import { buildDemoSeries, groupHistorySeries } from '@/lib/free-tools/history';
+import { trackFreeToolsEvent } from '@/lib/free-tools/analytics';
+import { deleteFreeToolResult, getFreeToolHistory, saveFreeToolResult } from '@/actions/free-tools';
+import type { GateMode } from '@/lib/free-tools/publication-gate';
+import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale, ToolScoreResult } from '@/lib/free-tools/types';
+import HistoryChart from './HistoryChart';
+
+type Step = 'intro' | 'questions' | 'result';
+
+const T = {
+  ru: {
+    start: 'Начать',
+    instructions: 'Инструкция',
+    question: 'Утверждение',
+    of: 'из',
+    back: 'Назад',
+    next: 'Далее',
+    finish: 'Показать результат',
+    pickOne: 'Выберите вариант ответа, чтобы продолжить.',
+    result: 'Результат',
+    noInterp: 'Интерпретация, пороговые значения и категории не применяются.',
+    repeat: 'Пройти заново',
+    save: 'Сохранить результат',
+    saving: 'Сохранение…',
+    saved: 'Результат сохранён.',
+    signIn: 'Войти, чтобы сохранить результат',
+    freeNote: 'Результат доступен без регистрации. Вход нужен только чтобы сохранить историю — это тоже бесплатно.',
+    history: 'История и динамика',
+    demoHistory: 'Демонстрация графика на синтетических данных (не ваши результаты, в базу не записывается).',
+    guestSim: 'Режим проверки гостевого сценария (защищённый Preview): сохранение отключено.',
+    del: 'Удалить',
+    saveOff: 'Сохранение в этом режиме отключено.',
+    answered: 'отвечено',
+  },
+  en: {
+    start: 'Start',
+    instructions: 'Instructions',
+    question: 'Statement',
+    of: 'of',
+    back: 'Back',
+    next: 'Next',
+    finish: 'Show result',
+    pickOne: 'Choose an answer to continue.',
+    result: 'Result',
+    noInterp: 'Interpretation, thresholds and categories are not applied.',
+    repeat: 'Start over',
+    save: 'Save result',
+    saving: 'Saving…',
+    saved: 'Result saved.',
+    signIn: 'Sign in to save the result',
+    freeNote: 'The result is available without registration. Signing in is only needed to save history — also free.',
+    history: 'History & trend',
+    demoHistory: 'Chart demo on synthetic data (not your results, nothing is written to the database).',
+    guestSim: 'Guest-flow check mode (protected Preview): saving is disabled.',
+    del: 'Delete',
+    saveOff: 'Saving is disabled in this mode.',
+    answered: 'answered',
+  },
+} as const;
+
+export default function ToolRunner({
+  def,
+  locale,
+  mode,
+  canPersist,
+  isAuthenticated,
+}: {
+  def: FreeToolDefinition;
+  locale: ToolLocale;
+  mode: GateMode;
+  canPersist: boolean;
+  isAuthenticated: boolean;
+}) {
+  const t = T[locale];
+  const ad = def.adaptations[locale];
+  const [step, setStep] = useState<Step>('intro');
+  const [answers, setAnswers] = useState<(number | null)[]>(() => Array(def.itemCount).fill(null));
+  const [index, setIndex] = useState(0);
+  const [result, setResult] = useState<ToolScoreResult | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
+  const started = useRef(false);
+  const completedOnce = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const trackParams = useMemo(
+    () => ({ toolId: def.toolId, instrumentVersion: def.instrumentVersion, isSynthetic: def.isSynthetic, locale }),
+    [def, locale]
+  );
+
+  useEffect(() => {
+    trackFreeToolsEvent('tool_view', trackParams);
+  }, [trackParams]);
+
+  const loadHistory = useCallback(async () => {
+    if (!canPersist || !isAuthenticated) return;
+    const res = await getFreeToolHistory(def.toolId, locale);
+    if (res.success) setHistory(res.items);
+  }, [canPersist, isAuthenticated, def.toolId, locale]);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, [step, index]);
+
+  const choose = (value: number) => {
+    if (!started.current) {
+      started.current = true;
+      trackFreeToolsEvent('tool_start', trackParams);
+    }
+    setAnswers((prev) => prev.map((a, i) => (i === index ? value : a)));
+  };
+
+  const finish = () => {
+    const out = scoreTool(def, answers);
+    if (!out.ok) return; // incomplete questionnaires are never scored
+    setResult(out.result);
+    setStep('result');
+    if (!completedOnce.current) {
+      completedOnce.current = true;
+      trackFreeToolsEvent('tool_complete', trackParams);
+    }
+  };
+
+  const repeat = () => {
+    trackFreeToolsEvent('tool_repeat', trackParams);
+    started.current = false;
+    completedOnce.current = false;
+    setAnswers(Array(def.itemCount).fill(null));
+    setIndex(0);
+    setResult(null);
+    setFeedback(null);
+    setStep('intro');
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setFeedback(null);
+    // Only answers are sent; the server recomputes the score (client score is never trusted).
+    const res = await saveFreeToolResult({ toolId: def.toolId, answers, locale });
+    setSaving(false);
+    if (res.success) {
+      trackFreeToolsEvent('tool_save', trackParams);
+      setFeedback({ type: 'ok', text: t.saved });
+      void loadHistory();
+    } else {
+      setFeedback({ type: 'err', text: res.error });
+    }
+  };
+
+  const remove = async (id: string) => {
+    const res = await deleteFreeToolResult(def.toolId, id, locale);
+    if (res.success) void loadHistory();
+    else setFeedback({ type: 'err', text: res.error });
+  };
+
+  const current = answers[index];
+  const answeredCount = answers.filter((a) => a !== null).length;
+  const progressPct = Math.round((answeredCount / def.itemCount) * 100);
+  const isLast = index === def.itemCount - 1;
+
+  const historySeries = useMemo(() => groupHistorySeries(history), [history]);
+  const demoSeries = useMemo(
+    () => (def.isSynthetic && !canPersist ? groupHistorySeries(buildDemoSeries(locale)) : []),
+    [def.isSynthetic, canPersist, locale]
+  );
+
+  return (
+    <div className="space-y-6" data-testid="tool-runner" data-mode={mode}>
+      {mode === 'SYNTHETIC_GUEST_SIM' && (
+        <p className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs sm:text-sm text-sky-900">{t.guestSim}</p>
+      )}
+
+      {step === 'intro' && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+          <h2 ref={headingRef} tabIndex={-1} className="text-xl sm:text-2xl font-bold text-slate-900 outline-none">
+            {ad.title}
+          </h2>
+          <p className="text-sm text-slate-700">{ad.description}</p>
+          <div className="text-sm text-slate-700">
+            <p className="font-semibold text-slate-900">{t.instructions}</p>
+            <p>{ad.instructions}</p>
+          </div>
+          <button
+            type="button"
+            data-testid="tool-start"
+            onClick={() => setStep('questions')}
+            className="min-h-[44px] px-6 rounded-2xl bg-[#1B3B2B] text-white font-bold text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1B3B2B]"
+          >
+            {t.start}
+          </button>
+          <p className="text-xs text-slate-500">{t.freeNote}</p>
+        </section>
+      )}
+
+      {step === 'questions' && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+          {def.presentation.showProgress && (
+            <div>
+              <div className="flex justify-between text-xs text-slate-600 mb-1">
+                <span>
+                  {t.question} {index + 1} {t.of} {def.itemCount}
+                </span>
+                <span>
+                  {answeredCount}/{def.itemCount} {t.answered}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPct}
+                className="h-2 w-full rounded-full bg-slate-100"
+              >
+                <div className="h-2 rounded-full bg-[#1B3B2B]" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          <fieldset className="space-y-4">
+            <legend className="text-base sm:text-lg font-semibold text-slate-900">
+              <span ref={headingRef} tabIndex={-1} className="outline-none" data-testid="tool-question">
+                {ad.items[index]}
+              </span>
+            </legend>
+            <div className="flex justify-between text-[11px] text-slate-500">
+              <span>{ad.scaleMinLabel}</span>
+              <span className="text-right">{ad.scaleMaxLabel}</span>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5 sm:gap-2" role="radiogroup">
+              {def.responseOptions.map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`min-h-[44px] flex items-center justify-center rounded-xl border text-sm font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#1B3B2B] ${
+                    current === opt.value
+                      ? 'bg-[#1B3B2B] text-white border-[#1B3B2B]'
+                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`q-${index}`}
+                    value={opt.value}
+                    checked={current === opt.value}
+                    onChange={() => choose(opt.value)}
+                    className="sr-only"
+                    data-testid={`opt-${opt.value}`}
+                  />
+                  <span>{opt.label?.[locale] ?? opt.value}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {current === null && <p className="text-xs text-slate-500">{t.pickOne}</p>}
+
+          <div className="flex justify-between gap-3">
+            {def.presentation.allowBack ? (
+              <button
+                type="button"
+                data-testid="tool-back"
+                disabled={index === 0}
+                onClick={() => setIndex((i) => Math.max(0, i - 1))}
+                className="min-h-[44px] px-5 rounded-2xl border border-slate-300 text-slate-800 text-sm font-semibold disabled:opacity-40"
+              >
+                {t.back}
+              </button>
+            ) : (
+              <span />
+            )}
+            {isLast ? (
+              <button
+                type="button"
+                data-testid="tool-finish"
+                disabled={answers.some((a) => a === null)}
+                onClick={finish}
+                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-40"
+              >
+                {t.finish}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="tool-next"
+                disabled={current === null}
+                onClick={() => setIndex((i) => Math.min(def.itemCount - 1, i + 1))}
+                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-40"
+              >
+                {t.next}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {step === 'result' && result && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4" data-testid="tool-result">
+          <h2 ref={headingRef} tabIndex={-1} className="text-xl font-bold text-slate-900 outline-none">
+            {t.result}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {result.metrics.map((m) => (
+              <div
+                key={m.key}
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
+                data-testid={`metric-${m.key}`}
+              >
+                <p className="text-xs text-slate-600">
+                  {def.scoring.metrics.find((x) => x.key === m.key)?.label[locale]}
+                </p>
+                <p className="text-3xl font-extrabold text-[#1B3B2B]">
+                  {m.display}
+                  <span className="text-sm font-medium text-slate-500">
+                    {' '}
+                    / {m.max} ({m.min}–{m.max})
+                  </span>
+                </p>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-slate-600">{t.noInterp}</p>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              type="button"
+              data-testid="tool-repeat"
+              onClick={repeat}
+              className="min-h-[44px] px-5 rounded-2xl border border-[#1B3B2B] text-[#1B3B2B] text-sm font-semibold"
+            >
+              {t.repeat}
+            </button>
+            {canPersist && isAuthenticated ? (
+              <button
+                type="button"
+                data-testid="tool-save"
+                disabled={saving}
+                onClick={save}
+                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-50"
+              >
+                {saving ? t.saving : t.save}
+              </button>
+            ) : mode === 'PUBLIC' && !isAuthenticated ? (
+              <Link
+                href="/login"
+                className="min-h-[44px] px-5 rounded-2xl border border-slate-300 text-slate-800 text-sm font-semibold inline-flex items-center"
+              >
+                {t.signIn}
+              </Link>
+            ) : (
+              <span className="text-xs text-slate-500 self-center">{t.saveOff}</span>
+            )}
+          </div>
+          {feedback && (
+            <p
+              role="status"
+              className={`text-sm ${feedback.type === 'ok' ? 'text-emerald-800' : 'text-red-800'}`}
+            >
+              {feedback.text}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4" data-testid="tool-history">
+        <h2 className="text-lg font-bold text-slate-900">{t.history}</h2>
+        {canPersist && isAuthenticated ? (
+          <>
+            <HistoryChart def={def} locale={locale} series={historySeries} />
+            {history.length > 0 && (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {history.map((h) => (
+                  <li key={h.id} className="flex items-center justify-between py-2 gap-3">
+                    <span>
+                      {new Date(h.createdAt).toLocaleString(locale === 'ru' ? 'ru-RU' : 'en-US')} ·{' '}
+                      {h.metrics.map((m) => `${m.key}: ${m.display}`).join(', ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => remove(h.id)}
+                      className="min-h-[44px] px-3 text-red-700 underline text-xs"
+                    >
+                      {t.del}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : demoSeries.length > 0 ? (
+          <>
+            <p className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-2.5">{t.demoHistory}</p>
+            <HistoryChart def={def} locale={locale} series={demoSeries} />
+          </>
+        ) : (
+          <p className="text-sm text-slate-500">{t.freeNote}</p>
+        )}
+      </section>
+    </div>
+  );
+}
+

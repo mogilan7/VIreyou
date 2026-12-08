@@ -13,6 +13,7 @@ import {
     verifyServerTestHarnessToken,
 } from '@/lib/analytics/internal-auth';
 import { classifyPortalTraffic } from '@/lib/analytics/bot-classifier';
+import { isFreeToolsPrivacyScope, normalizeToolsPrivacyPath } from '@/lib/free-tools/privacy';
 
 // Служебные ключи, которые публичный клиент НЕ имеет права подделывать через body/meta
 const RESERVED_SERVER_META_KEYS = new Set([
@@ -128,8 +129,12 @@ export async function POST(req: NextRequest) {
                 utm_content: body.utm_content ?? req.cookies.get('vireyou_utm_content')?.value ?? null,
             };
 
-        const normalizedUtm = normalizePortalUtm(rawUtm);
         const eventName = event.trim().slice(0, 64);
+        // DEV-TOOLS-001.7: free tools section is analysed only as anonymous aggregates
+        const toolsPrivacy = isFreeToolsPrivacyScope(eventName, path);
+        const normalizedUtm = toolsPrivacy
+            ? { utm_source: null, utm_medium: null, utm_campaign: null, utm_content: null }
+            : normalizePortalUtm(rawUtm);
         const source = 'portal'; // Public web endpoint always logs destination='portal'
 
         const safeMeta = sanitizeClientMeta(meta);
@@ -161,14 +166,16 @@ export async function POST(req: NextRequest) {
         const record = await prisma.analyticsEvent.create({
             data: {
                 event: eventName,
-                user_id: userId,
-                session_id: sessionId,
+                user_id: toolsPrivacy ? null : userId,
+                session_id: toolsPrivacy ? crypto.randomUUID() : sessionId,
                 source,
                 utm_source: normalizedUtm.utm_source,
                 utm_medium: normalizedUtm.utm_medium,
                 utm_campaign: normalizedUtm.utm_campaign,
                 utm_content: normalizedUtm.utm_content,
-                path: typeof path === 'string' ? scrubSecretQueryParams(path).slice(0, 256) : null,
+                path: toolsPrivacy
+                    ? normalizeToolsPrivacyPath(path)
+                    : (typeof path === 'string' ? scrubSecretQueryParams(path).slice(0, 256) : null),
                 meta: eventMeta
             }
         });
@@ -176,7 +183,7 @@ export async function POST(req: NextRequest) {
         const res = NextResponse.json({ success: true, id: record.id, session_id: sessionId });
 
         // Ensure session cookie is saved
-        if (!sidCookie) {
+        if (!sidCookie && !toolsPrivacy) {
             res.cookies.set('vireyou_sid', sessionId, {
                 maxAge: UTM_COOKIE_MAX_AGE_SECONDS,
                 path: '/',

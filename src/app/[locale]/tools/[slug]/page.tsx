@@ -1,0 +1,60 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import ToolsShell from '@/components/free-tools/ToolsShell';
+import ToolNotice from '@/components/free-tools/ToolNotice';
+import ToolRunner from '@/components/free-tools/ToolRunner';
+import ClosedPreviewNotice from '@/components/free-tools/ClosedPreviewNotice';
+import { isSyntheticPreviewEnvOpen } from '@/lib/free-tools/catalog';
+import { evaluatePublicationGate } from '@/lib/free-tools/publication-gate';
+import { getToolBySlug } from '@/lib/free-tools/registry';
+import { resolveToolViewer } from '@/lib/free-tools/viewer';
+import type { ToolLocale } from '@/lib/free-tools/types';
+
+type Params = Promise<{ locale: string; slug: string }>;
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const { locale: raw, slug } = await params;
+  const locale: ToolLocale = raw === 'en' ? 'en' : 'ru';
+  const def = getToolBySlug(slug);
+  // Indexing is allowed ONLY for fully released (PUBLIC) tools, evaluated for an anonymous visitor.
+  const anon = evaluatePublicationGate({ def, locale, userId: null, role: null });
+  const indexable = anon.allowed && anon.mode === 'PUBLIC';
+  return {
+    title: def && anon.allowed ? `${def.adaptations[locale].title} | VIReYou` : 'VIReYou',
+    robots: indexable ? { index: true, follow: true } : { index: false, follow: false },
+  };
+}
+
+export default async function ToolPage({ params }: { params: Params }) {
+  const { locale: raw, slug } = await params;
+  const locale: ToolLocale = raw === 'en' ? 'en' : 'ru';
+
+  const def = getToolBySlug(slug);
+  if (!def) notFound();
+
+  const viewer = await resolveToolViewer();
+  const gate = evaluatePublicationGate({ def, locale, userId: viewer.userId, role: viewer.role });
+
+  if (!gate.allowed) {
+    // Production / unreleased: hard 404. Protected Preview: closed screen without tool content.
+    if (!isSyntheticPreviewEnvOpen()) notFound();
+    return (
+      <ToolsShell locale={locale} switchPath={`/tools/${slug}`}>
+        <ClosedPreviewNotice locale={locale} signedIn={Boolean(viewer.userId)} />
+      </ToolsShell>
+    );
+  }
+
+  return (
+    <ToolsShell locale={locale} switchPath={`/tools/${slug}`}>
+      <ToolNotice def={def} locale={locale} />
+      <ToolRunner
+        def={def}
+        locale={locale}
+        mode={gate.mode}
+        canPersist={gate.canPersist}
+        isAuthenticated={Boolean(viewer.userId)}
+      />
+    </ToolsShell>
+  );
+}

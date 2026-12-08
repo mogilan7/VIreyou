@@ -19,9 +19,8 @@ import {
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/routing";
 import { getServerSubscriptionAccess } from "@/lib/auth/subscription";
-import prisma from "@/lib/prisma";
-import { createClient } from "@/utils/supabase/server";
-import { evaluateToolFssAccess } from "@/lib/tools/fss/access";
+import { getVisibleCatalog } from "@/lib/free-tools/catalog";
+import { resolveToolViewer } from "@/lib/free-tools/viewer";
 
 export default async function DiagnosticsPage({ params }: { params: Promise<{ locale: string }> }) {
     const { locale } = await params;
@@ -33,18 +32,9 @@ export default async function DiagnosticsPage({ params }: { params: Promise<{ lo
 
     const pricingUrl = "/pricing";
 
-    // TOOL-FSS closed preview card: shown ONLY when the fail-closed gate allows (preview env + flag + admin/internal user)
-    let showToolFssPreview = false;
-    try {
-        const supabase = await createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user?.id) {
-            const dbUser = await prisma.user.findUnique({ where: { id: user.id }, select: { role: true } });
-            showToolFssPreview = evaluateToolFssAccess({ userId: user.id, role: dbUser?.role || null }).allowed;
-        }
-    } catch {
-        showToolFssPreview = false;
-    }
+    // DEV-TOOLS-001: link to the free tools section only when the Publication Gate shows at least one tool
+    const toolsViewer = await resolveToolViewer();
+    const showToolsCard = getVisibleCatalog(locale === 'en' ? 'en' : 'ru', toolsViewer).length > 0;
 
     return (
         <div className="bg-brand-bg min-h-screen pt-32 pb-0 flex flex-col">
@@ -72,22 +62,22 @@ export default async function DiagnosticsPage({ params }: { params: Promise<{ lo
                     </h2>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                        {showToolFssPreview && (
-                            <Link href="/tools/fatigue" className="block outline-none">
+                        {showToolsCard && (
+                            <Link href="/tools" className="block outline-none" data-testid="diagnostics-tools-card">
                                 <div className="bg-white rounded-3xl p-8 border-2 border-dashed border-amber-300 hover:shadow-md transition-shadow relative overflow-hidden group h-full flex flex-col">
                                     <span className="absolute top-4 right-4 text-[10px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                                        {locale === 'en' ? 'Test preview' : 'Тестовый превью'}
+                                        {locale === 'en' ? 'Closed preview' : 'Закрытый превью'}
                                     </span>
                                     <div className="w-10 h-10 bg-amber-50 rounded-full flex items-center justify-center mb-6">
                                         <Zap size={18} className="text-amber-600" />
                                     </div>
                                     <h3 className="font-bold text-xl text-brand-text mb-3">
-                                        {locale === 'en' ? 'Fatigue Assessment (synthetic)' : 'Оценка усталости (синтетический)'}
+                                        {locale === 'en' ? 'Free scientific tools' : 'Бесплатные научные инструменты'}
                                     </h3>
                                     <p className="text-brand-gray text-sm mb-8 leading-relaxed">
                                         {locale === 'en'
-                                            ? 'Internal closed preview. Not a medical assessment.'
-                                            : 'Внутренний закрытый превью. Не является медицинской оценкой.'}
+                                            ? 'Free self-assessment scales. Not a medical diagnosis.'
+                                            : 'Бесплатные шкалы самооценки. Не является медицинским диагнозом.'}
                                     </p>
                                     <div className="text-amber-700 text-sm font-bold w-fit flex items-center gap-2 mt-auto">
                                         {locale === 'en' ? 'Open' : 'Открыть'} <span className="text-lg leading-none">&rarr;</span>
