@@ -171,6 +171,11 @@ export const FATIGUE_RECOVERY_DEMO: FreeToolDefinition = {
   })),
   scoring: {
     missingPolicy: 'reject_incomplete',
+    scoreDirection: 'lower_is_better',
+    scaleAxisLabels: {
+      high: { ru: 'Более выраженная усталость', en: 'Higher fatigue' },
+      low: { ru: 'Менее выраженная усталость', en: 'Lower fatigue' },
+    },
     metrics: [
       {
         key: 'sum',
@@ -235,6 +240,11 @@ export const FSS9_VALIDATED_CONTRACT: FreeToolDefinition = {
   })),
   scoring: {
     missingPolicy: 'reject_incomplete',
+    scoreDirection: 'lower_is_better',
+    scaleAxisLabels: {
+      high: { ru: 'Более выраженная усталость', en: 'Higher fatigue' },
+      low: { ru: 'Менее выраженная усталость', en: 'Lower fatigue' },
+    },
     metrics: [
       { key: 'sum', algorithm: 'sum', primary: true, min: 9, max: 63, decimals: 0, label: { ru: 'Суммарный балл', en: 'Total score' } },
       { key: 'mean', algorithm: 'mean', primary: false, min: 1, max: 7, decimals: 2, label: { ru: 'Средний балл', en: 'Mean score' } },

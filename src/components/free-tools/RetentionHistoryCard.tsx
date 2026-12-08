@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { trackFreeToolsEvent } from '@/lib/free-tools/analytics';
 import type { HistorySeries } from '@/lib/free-tools/history';
+import { formatToolNumber } from '@/lib/free-tools/summary';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale } from '@/lib/free-tools/types';
 import HistoryChart from './HistoryChart';
 import CalendarReminderCard from './CalendarReminderCard';
@@ -91,20 +92,18 @@ export default function RetentionHistoryCard({
           </p>
         ) : (
           <>
-            {history.length === 1 && (
-              <p className="text-xs text-slate-600">
-                {ru
-                  ? 'Зафиксирована начальная точка. После второго измерения на графике появится динамика.'
-                  : 'Initial baseline recorded. A trend line will appear after your second measurement.'}
-              </p>
-            )}
             <HistoryChart def={def} locale={locale} series={historySeries} />
             <ul className="divide-y divide-slate-100 text-sm">
               {history.map((h) => (
                 <li key={h.id} className="flex items-center justify-between py-2 gap-3">
                   <span>
                     {new Date(h.createdAt).toLocaleString(ru ? 'ru-RU' : 'en-US')} ·{' '}
-                    {h.metrics.map((m) => `${m.key}: ${m.display}`).join(', ')}
+                    {h.metrics
+                      .map((m) => {
+                        const mDef = def.scoring.metrics.find((x) => x.key === m.key);
+                        return `${mDef?.label[locale] ?? m.key}: ${formatToolNumber(m.value, mDef?.decimals ?? 0, locale)}`;
+                      })
+                      .join(', ')}
                   </span>
                   <button
                     type="button"
