@@ -127,22 +127,29 @@ export default function RetentionHistoryCard({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <a
-              href={`/${locale}/login`}
-              onClick={onCtaClick}
-              data-testid="retention-save-cta"
-              className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold inline-flex items-center"
-            >
-              {ru ? 'Сохранить мой результат бесплатно' : 'Save my result for free'}
-            </a>
-            <a
-              href={`/${locale}/login`}
-              onClick={onCtaClick}
-              className="text-xs font-semibold text-brand-forest underline min-h-[44px] inline-flex items-center"
-            >
-              {ru ? 'Уже есть аккаунт? Войти' : 'Already have an account? Sign in'}
-            </a>
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-2.5">
+            <p className="text-xs text-amber-950">
+              {ru
+                ? 'Демонстрация блока регистрации (Preview): автоматический перенос текущего результата после регистрации пока в разработке (этап R11).'
+                : 'Registration prompt demo (Preview): automatic transfer of your current result after sign-up is in development (stage R11).'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href={`/${locale}/login`}
+                onClick={onCtaClick}
+                data-testid="retention-save-cta"
+                className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold inline-flex items-center"
+              >
+                {ru ? 'Создать бесплатный аккаунт (демо)' : 'Create free account (demo)'}
+              </a>
+              <a
+                href={`/${locale}/login`}
+                onClick={onCtaClick}
+                className="text-xs font-semibold text-brand-forest underline min-h-[44px] inline-flex items-center"
+              >
+                {ru ? 'Войти' : 'Sign in'}
+              </a>
+            </div>
           </div>
         </div>
       )}

@@ -71,20 +71,45 @@ describe('DEV-TOOLS-003.1 — Meaningful Results, 5x5 + 4x3 Scenario, Localizati
     expect(JSON.stringify(model)).not.toMatch(/FSS-9|FSS/i);
   });
 
-  it('generates a valid RFC 5545 .ics reminder without scores, answers, or medical details', () => {
-    const ics = buildReminderIcs({
-      dateStr: '2026-12-22',
-      timeStr: '10:30',
-      timeZone: 'Asia/Almaty',
-      locale: 'ru',
-      toolUrl: 'https://vireyou.com/ru/tools/fatigue?score=37',
-    });
-    expect(ics).toContain('BEGIN:VCALENDAR');
-    expect(ics).toContain('BEGIN:VEVENT');
-    expect(ics).toContain('DTSTART;TZID=Asia/Almaty:20261222T103000');
-    expect(ics).toContain('SUMMARY:VIReYou — повторное измерение');
-    expect(ics).toContain('END:VCALENDAR');
-    expect(ics).not.toContain('score=37');
-    expect(ics).not.toMatch(/4,11|37|диагноз/i);
+  it('generates a valid RFC 5545 .ics reminder with DST UTC conversion, VALARM, clean URL, and rejects past dates', () => {
+    const now = new Date('2026-12-08T04:00:00Z');
+    // Past date rejected
+    expect(() =>
+      buildReminderIcs({ dateStr: '2026-12-01', timeStr: '10:00', timeZone: 'Europe/Berlin', locale: 'ru' }, now)
+    ).toThrow('PAST_REMINDER_DATE');
+
+    // Winter (CET = UTC+1)
+    const winter = buildReminderIcs(
+      {
+        dateStr: '2026-12-22',
+        timeStr: '10:30',
+        timeZone: 'Europe/Berlin',
+        locale: 'ru',
+        toolUrl: 'https://vireyou.com/ru/tools/fatigue?score=37',
+      },
+      now
+    );
+    expect(winter).toContain('BEGIN:VCALENDAR');
+    expect(winter).toContain('BEGIN:VEVENT');
+    expect(winter).toContain('DTSTART:20261222T093000Z');
+    expect(winter).toContain('SUMMARY:VIReYou — повторное измерение');
+    expect(winter).toContain('URL:https://vireyou.com/ru/tools/fatigue');
+    expect(winter).toContain('BEGIN:VALARM');
+    expect(winter).toContain('END:VCALENDAR');
+    expect(winter).not.toContain('score=37');
+    expect(winter).not.toMatch(/4,11|37|диагноз/i);
+
+    // Summer (CEST = UTC+2)
+    const summer = buildReminderIcs(
+      {
+        dateStr: '2027-07-15',
+        timeStr: '10:30',
+        timeZone: 'Europe/Berlin',
+        locale: 'en',
+        toolUrl: 'https://vireyou.com/en/tools/fatigue',
+      },
+      now
+    );
+    expect(summer).toContain('DTSTART:20270715T083000Z');
   });
 });

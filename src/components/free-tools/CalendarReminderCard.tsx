@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Calendar } from 'lucide-react';
-import { addDaysLocal, buildReminderIcs } from '@/lib/free-tools/ics-builder';
+import { addDaysLocal, buildReminderIcs, isPastReminderDate } from '@/lib/free-tools/ics-builder';
 import { trackFreeToolsEvent } from '@/lib/free-tools/analytics';
 import type { ToolLocale } from '@/lib/free-tools/types';
 
@@ -23,11 +23,13 @@ export default function CalendarReminderCard({
   locale: ToolLocale;
 }) {
   const ru = locale === 'ru';
+  const todayStr = addDaysLocal(new Date(), 0);
   const [preset, setPreset] = useState<'7' | '14' | '30' | 'custom'>('14');
   const [dateStr, setDateStr] = useState(() => addDaysLocal(new Date(), 14));
   const [timeStr, setTimeStr] = useState('10:00');
   const [timeZone, setTimeZone] = useState('UTC');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -42,9 +44,20 @@ export default function CalendarReminderCard({
     setPreset(String(days) as '7' | '14' | '30');
     setDateStr(addDaysLocal(new Date(), days));
     setStatusMsg(null);
+    setErrorMsg(null);
   };
 
   const downloadIcs = () => {
+    if (isPastReminderDate(dateStr, timeStr)) {
+      setStatusMsg(null);
+      setErrorMsg(
+        ru
+          ? 'Выберите дату и время в будущем (прошедшая дата недоступна).'
+          : 'Please choose a future date and time (past dates are not allowed).'
+      );
+      return;
+    }
+
     const toolUrl = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : undefined;
     const ics = buildReminderIcs({ dateStr, timeStr, timeZone, locale, toolUrl });
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -58,10 +71,11 @@ export default function CalendarReminderCard({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     trackFreeToolsEvent('tool_reminder_set', { toolId, instrumentVersion, isSynthetic, locale });
+    setErrorMsg(null);
     setStatusMsg(
       ru
-        ? `Файл напоминания (.ics) на ${dateStr} ${timeStr} (${timeZone}) скачан.`
-        : `Calendar reminder (.ics) for ${dateStr} ${timeStr} (${timeZone}) downloaded.`
+        ? `Файл .ics на ${dateStr} ${timeStr} (${timeZone}) скачан. Откройте его, чтобы добавить событие в Apple Calendar, Google Calendar или Outlook.`
+        : `.ics file for ${dateStr} ${timeStr} (${timeZone}) downloaded. Open it to add the event to Apple Calendar, Google Calendar, or Outlook.`
     );
   };
 
@@ -121,10 +135,12 @@ export default function CalendarReminderCard({
             id="rem-date"
             data-testid="reminder-date"
             type="date"
+            min={todayStr}
             value={dateStr}
             onChange={(e) => {
               setPreset('custom');
               setDateStr(e.target.value);
+              setErrorMsg(null);
             }}
             className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 text-slate-900"
           />
@@ -154,6 +170,11 @@ export default function CalendarReminderCard({
           {ru ? 'Добавить в календарь (.ics)' : 'Add to calendar (.ics)'}
         </button>
       </div>
+      {errorMsg && (
+        <p className="text-xs text-red-700 font-medium" role="alert" data-testid="reminder-error">
+          {errorMsg}
+        </p>
+      )}
       {statusMsg && (
         <p className="text-xs text-emerald-800 font-medium" role="status" data-testid="reminder-status">
           {statusMsg}

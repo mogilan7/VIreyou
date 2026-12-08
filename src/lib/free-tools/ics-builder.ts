@@ -1,16 +1,18 @@
 import type { ToolLocale } from './types';
 
 /**
- * DEV-TOOLS-003.1 (R12) — Local RFC 5545 .ics calendar file generator.
- * - Works 100% locally in the browser without registration.
+ * DEV-TOOLS-003.1 (R12 + Final Consolidation) — Local RFC 5545 .ics generator.
+ * - Works 100% locally without registration.
+ * - Prevents past dates/times.
+ * - Uses UTC instants (YYYYMMDDTHHMMSSZ) computed from the chosen local date/time so DST
+ *   transitions work consistently in Apple Calendar, Google Calendar, and Outlook without VTIMEZONE.
  * - NEVER includes scores, answers, diagnoses, or sensitive medical details.
- * - Compatible with Apple Calendar (iOS/iPadOS/macOS), Google Calendar, and Outlook.
  */
 
 export interface CalendarReminderInput {
   dateStr: string;   // YYYY-MM-DD in user's local timezone
   timeStr: string;   // HH:mm in user's local timezone
-  timeZone: string;  // IANA timezone e.g. 'Asia/Almaty' or 'Europe/Moscow'
+  timeZone: string;  // IANA timezone e.g. 'Europe/Berlin'
   locale: ToolLocale;
   toolUrl?: string;
 }
@@ -19,7 +21,7 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function formatUtcStamp(d: Date): string {
+export function formatUtcStamp(d: Date): string {
   return (
     `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}` +
     `T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`
@@ -32,27 +34,65 @@ export function addDaysLocal(baseDate: Date, days: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-export function buildReminderIcs(input: CalendarReminderInput, now: Date = new Date()): string {
-  const [y, m, day] = input.dateStr.split('-').map(Number);
-  const [hh, mm] = input.timeStr.split(':').map(Number);
-  const safeY = Number.isFinite(y) ? y : now.getFullYear();
-  const safeM = Number.isFinite(m) ? m : now.getMonth() + 1;
-  const safeD = Number.isFinite(day) ? day : now.getDate();
-  const safeH = Number.isFinite(hh) ? hh : 10;
-  const safeMin = Number.isFinite(mm) ? mm : 0;
+export function isPastReminderDate(dateStr: string, timeStr: string, now: Date = new Date()): boolean {
+  const [y, m, day] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(day)) return true;
+  const target = new Date(y, m - 1, day, Number.isFinite(hh) ? hh : 0, Number.isFinite(mm) ? mm : 0, 0, 0);
+  // Compare at minute granularity so "today" with a future time is valid, while past dates are rejected.
+  return target.getTime() < now.getTime() - 60_000;
+}
 
-  // Floating local time + TZID comment/property so iOS, macOS & Google Calendar place it at the exact chosen wall-clock time.
-  const dtStart = `${safeY}${pad2(safeM)}${pad2(safeD)}T${pad2(safeH)}${pad2(safeMin)}00`;
-  const endDate = new Date(safeY, safeM - 1, safeD, safeH, safeMin + 15);
-  const dtEnd = `${endDate.getFullYear()}${pad2(endDate.getMonth() + 1)}${pad2(endDate.getDate())}T${pad2(endDate.getHours())}${pad2(endDate.getMinutes())}00`;
+/** Converts a wall-clock YYYY-MM-DD + HH:mm in the given IANA timezone to a UTC Date (DST-safe). */
+export function zonedWallClockToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
+  const [y, m, day] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const utcGuess = new Date(Date.UTC(y, m - 1, day, hh || 0, mm || 0, 0));
+
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const parts = Object.fromEntries(dtf.formatToParts(utcGuess).map((p) => [p.type, p.value]));
+    const asTzUtc = Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour === '24' ? '0' : parts.hour),
+      Number(parts.minute),
+      Number(parts.second)
+    );
+    const offsetMs = asTzUtc - utcGuess.getTime();
+    return new Date(utcGuess.getTime() - offsetMs);
+  } catch {
+    // Fallback to browser local timezone if IANA zone is unavailable
+    return new Date(y, m - 1, day, hh || 0, mm || 0, 0);
+  }
+}
+
+export function buildReminderIcs(input: CalendarReminderInput, now: Date = new Date()): string {
+  if (isPastReminderDate(input.dateStr, input.timeStr, now)) {
+    throw new Error('PAST_REMINDER_DATE');
+  }
+
+  const tz = (input.timeZone || 'UTC').replace(/[\r\n;]/g, '');
+  const startUtc = zonedWallClockToUtc(input.dateStr, input.timeStr, tz);
+  const endUtc = new Date(startUtc.getTime() + 15 * 60_000);
 
   const ru = input.locale === 'ru';
   const summary = ru ? 'VIReYou — повторное измерение' : 'VIReYou — repeat self-check';
+  const cleanUrl = input.toolUrl ? input.toolUrl.split('?')[0].split('#')[0] : '';
   const description = ru
     ? 'Запланированное вами повторное самонаблюдение на портале VIReYou. Персональные баллы и ответы не сохраняются в календаре.'
     : 'Your scheduled repeat self-observation on VIReYou. No personal scores or answers are stored in the calendar.';
-  const tz = (input.timeZone || 'UTC').replace(/[\r\n;]/g, '');
-  const uid = `vireyou-reminder-${safeY}${pad2(safeM)}${pad2(safeD)}-${safeH}${safeMin}@vireyou.com`;
+  const uid = `vireyou-reminder-${input.dateStr.replace(/-/g, '')}-${input.timeStr.replace(/:/g, '')}@vireyou.com`;
 
   const lines = [
     'BEGIN:VCALENDAR',
@@ -60,13 +100,15 @@ export function buildReminderIcs(input: CalendarReminderInput, now: Date = new D
     'PRODID:-//VIReYou//Free Scientific Tools//RU',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
+    `X-WR-TIMEZONE:${tz}`,
     'BEGIN:VEVENT',
     `UID:${uid}`,
     `DTSTAMP:${formatUtcStamp(now)}`,
-    `DTSTART;TZID=${tz}:${dtStart}`,
-    `DTEND;TZID=${tz}:${dtEnd}`,
+    `DTSTART:${formatUtcStamp(startUtc)}`,
+    `DTEND:${formatUtcStamp(endUtc)}`,
     `SUMMARY:${summary}`,
-    `DESCRIPTION:${description}${input.toolUrl ? `\\n${input.toolUrl.split('?')[0]}` : ''}`,
+    `DESCRIPTION:${description}${cleanUrl ? `\\n${cleanUrl}` : ''}`,
+    ...(cleanUrl ? [`URL:${cleanUrl}`] : []),
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
     `DESCRIPTION:${summary}`,
@@ -78,4 +120,3 @@ export function buildReminderIcs(input: CalendarReminderInput, now: Date = new D
 
   return `${lines.join('\r\n')}\r\n`;
 }
-
