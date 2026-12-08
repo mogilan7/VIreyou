@@ -155,8 +155,9 @@ describe('DEV-TOOLS-004.6 — FSS-9 End-to-End Integration Readiness & Pending-S
     expect(scoreTool(approvedFss9, ['4' as unknown as number, 4, 4, 4, 4, 4, 4, 4, 4]).ok).toBe(false);
 
     // 4. Preventive context does not alter score
-    const prev = evaluatePreventiveContext({ duration: 'over_3m', trajectory: 'worsening' }, 'ru');
+    const prev = evaluatePreventiveContext({ duration: 'over_3m', exertion: 'delayed_worsening' }, 'ru');
     expect(prev.suggestDoctorConsult).toBe(true);
+    expect(prev.hasDelayedExertionWorsening).toBe(true);
 
     // 5. RU/EN mismatch -> NOT_COMPARABLE
     const [ruS] = groupHistorySeries([

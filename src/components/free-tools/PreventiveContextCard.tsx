@@ -4,17 +4,22 @@ import { useState } from 'react';
 import {
   evaluatePreventiveContext,
   type ActivityLimitation,
+  type ExertionResponse,
   type FatigueDuration,
-  type FatigueTrajectory,
   type PreventiveContextAnswers,
   type RestRecovery,
 } from '@/lib/free-tools/preventive';
 import type { ToolLocale } from '@/lib/free-tools/types';
 
-/** DEV-TOOLS-004 (§3) — Optional non-scoring preventive context card. */
+/**
+ * DEV-TOOLS-004.8 — Voluntary non-scoring preventive observations block (TOOL-FSS.03-v1.0 §5).
+ * - Entire block can be skipped.
+ * - Free-text doctor note stays strictly in local React state (never sent to server/analytics/LLM/Telegram).
+ */
 export default function PreventiveContextCard({ locale }: { locale: ToolLocale }) {
   const ru = locale === 'ru';
   const [ctx, setCtx] = useState<PreventiveContextAnswers>({});
+  const [doctorNote, setDoctorNote] = useState('');
   const summary = evaluatePreventiveContext(ctx, locale);
 
   const durations: Array<{ value: FatigueDuration; label: string }> = ru
@@ -31,18 +36,6 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
         { value: 'over_3m', label: 'Over 3 months' },
       ];
 
-  const trajectories: Array<{ value: FatigueTrajectory; label: string }> = ru
-    ? [
-        { value: 'improving', label: 'Становится легче' },
-        { value: 'stable', label: 'Без изменений' },
-        { value: 'worsening', label: 'Усиливается' },
-      ]
-    : [
-        { value: 'improving', label: 'Improving' },
-        { value: 'stable', label: 'Stable' },
-        { value: 'worsening', label: 'Worsening' },
-      ];
-
   const recoveries: Array<{ value: RestRecovery; label: string }> = ru
     ? [
         { value: 'usually', label: 'Обычно восстанавливаюсь' },
@@ -53,6 +46,18 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
         { value: 'usually', label: 'Usually recover' },
         { value: 'partially', label: 'Partially' },
         { value: 'rarely', label: 'Rarely helps' },
+      ];
+
+  const exertions: Array<{ value: ExertionResponse; label: string }> = ru
+    ? [
+        { value: 'tolerable', label: 'Переносится спокойно' },
+        { value: 'tired_same_day', label: 'Усталость в тот же день' },
+        { value: 'delayed_worsening', label: 'Отсроченное или длительное ухудшение (в т.ч. на следующий день)' },
+      ]
+    : [
+        { value: 'tolerable', label: 'Tolerated well' },
+        { value: 'tired_same_day', label: 'Tiredness on the same day' },
+        { value: 'delayed_worsening', label: 'Delayed or prolonged worsening (including next day)' },
       ];
 
   const limitations: Array<{ value: ActivityLimitation; label: string }> = ru
@@ -68,29 +73,45 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
       ];
 
   const pillClass = (active: boolean) =>
-    `min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-medium text-left transition-colors ${
+    `min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-medium text-left transition-colors ${
       active ? 'bg-[#1B3B2B] text-white border-[#1B3B2B]' : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
     }`;
+
+  const toggle = <K extends keyof PreventiveContextAnswers>(key: K, val: PreventiveContextAnswers[K]) => {
+    setCtx((c) => ({ ...c, [key]: c[key] === val ? undefined : val }));
+  };
+
+  const hasAnyInput = summary.answeredCount > 0 || doctorNote.trim().length > 0;
 
   return (
     <section
       className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-4"
       data-testid="preventive-context"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-lg font-bold text-slate-900">
-            {ru ? 'Дополнительная информация о самочувствии' : 'Additional wellbeing context'}
+            {ru ? 'Дополнительные наблюдения о самочувствии' : 'Additional wellbeing observations'}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             {ru
-              ? 'Необязательные вопросы VIReYou. Они не входят в методику и не изменяют балл опросника.'
-              : 'Optional VIReYou questions. Not part of the scale and do not change your score.'}
+              ? 'Добровольный блок VIReYou (можно пропустить). Не входит в расчёт опросника и не изменяет балл.'
+              : 'Voluntary VIReYou block (optional). Not part of scoring and does not change your score.'}
           </p>
         </div>
-        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
-          {ru ? 'На согласовании' : 'Pending review'}
-        </span>
+        {hasAnyInput && (
+          <button
+            type="button"
+            data-testid="prev-clear"
+            onClick={() => {
+              setCtx({});
+              setDoctorNote('');
+            }}
+            className="min-h-[36px] px-3 rounded-xl border border-slate-200 text-xs text-slate-600 hover:bg-slate-50"
+          >
+            {ru ? 'Очистить блок' : 'Clear block'}
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -101,8 +122,9 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
               <button
                 key={d.value}
                 type="button"
+                aria-pressed={ctx.duration === d.value}
                 data-testid={`prev-dur-${d.value}`}
-                onClick={() => setCtx((c) => ({ ...c, duration: d.value }))}
+                onClick={() => toggle('duration', d.value)}
                 className={pillClass(ctx.duration === d.value)}
               >
                 {d.label}
@@ -112,31 +134,15 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
         </div>
 
         <div className="space-y-1.5">
-          <p className="font-semibold text-slate-800">{ru ? '2. Изменение со временем' : '2. Change over time'}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {trajectories.map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                data-testid={`prev-traj-${t.value}`}
-                onClick={() => setCtx((c) => ({ ...c, trajectory: t.value }))}
-                className={pillClass(ctx.trajectory === t.value)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="font-semibold text-slate-800">{ru ? '3. Восстановление после отдыха' : '3. Recovery after rest'}</p>
+          <p className="font-semibold text-slate-800">{ru ? '2. Восстановление после сна и отдыха' : '2. Recovery after sleep and rest'}</p>
           <div className="flex flex-wrap gap-1.5">
             {recoveries.map((r) => (
               <button
                 key={r.value}
                 type="button"
+                aria-pressed={ctx.recovery === r.value}
                 data-testid={`prev-rec-${r.value}`}
-                onClick={() => setCtx((c) => ({ ...c, recovery: r.value }))}
+                onClick={() => toggle('recovery', r.value)}
                 className={pillClass(ctx.recovery === r.value)}
               >
                 {r.label}
@@ -145,15 +151,40 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <p className="font-semibold text-slate-800">{ru ? '4. Ограничение привычных дел' : '4. Limitation of daily activities'}</p>
+        <div className="space-y-1.5 sm:col-span-2">
+          <p className="font-semibold text-slate-800">
+            {ru
+              ? '3. Реакция на физическую и умственную нагрузку (в т.ч. на следующий день)'
+              : '3. Response to physical and mental exertion (including the next day)'}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {exertions.map((ex) => (
+              <button
+                key={ex.value}
+                type="button"
+                aria-pressed={ctx.exertion === ex.value}
+                data-testid={`prev-ex-${ex.value}`}
+                onClick={() => toggle('exertion', ex.value)}
+                className={pillClass(ctx.exertion === ex.value)}
+              >
+                {ex.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5 sm:col-span-2">
+          <p className="font-semibold text-slate-800">
+            {ru ? '4. Ограничения повседневной деятельности' : '4. Limitation of daily activities'}
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {limitations.map((l) => (
               <button
                 key={l.value}
                 type="button"
+                aria-pressed={ctx.limitation === l.value}
                 data-testid={`prev-lim-${l.value}`}
-                onClick={() => setCtx((c) => ({ ...c, limitation: l.value }))}
+                onClick={() => toggle('limitation', l.value)}
                 className={pillClass(ctx.limitation === l.value)}
               >
                 {l.label}
@@ -161,6 +192,31 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="space-y-1.5 pt-1">
+        <label htmlFor="prev-doctor-note" className="block text-xs font-semibold text-slate-800">
+          {ru ? '5. Необязательная заметка для обсуждения с врачом' : '5. Optional note to discuss with a healthcare professional'}
+        </label>
+        <textarea
+          id="prev-doctor-note"
+          data-testid="prev-doctor-note"
+          rows={2}
+          maxLength={600}
+          value={doctorNote}
+          onChange={(e) => setDoctorNote(e.target.value)}
+          placeholder={
+            ru
+              ? 'Например: какие дела стали труднее или что хотите спросить на приёме…'
+              : 'For example: which daily tasks became harder or questions for your appointment…'
+          }
+          className="w-full rounded-2xl border border-slate-300 bg-brand-bg/40 px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1B3B2B] focus:bg-white focus:outline-none"
+        />
+        <p className="text-[11px] text-slate-500">
+          {ru
+            ? 'Заметка остаётся только в вашем браузере, не сохраняется автоматически и не передаётся на сервер, в аналитику или боты.'
+            : 'This note stays in your browser only, is not auto-saved, and is never sent to the server, analytics, or bots.'}
+        </p>
       </div>
 
       {summary.answeredCount > 0 && (
@@ -178,4 +234,3 @@ export default function PreventiveContextCard({ locale }: { locale: ToolLocale }
     </section>
   );
 }
-

@@ -193,12 +193,17 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     expect(neutralRes.tone).toBe('neutral');
   });
 
-  it('R06: preventive context describes factual answers and never concludes absence of medical problems', () => {
+  it('R06 / 004.8: preventive context supports skipping, delayed post-exertional safeguard, and never concludes absence of medical problems', () => {
+    const skipped = evaluatePreventiveContext({}, 'ru');
+    expect(skipped.answeredCount).toBe(0);
+    expect(skipped.suggestDoctorConsult).toBe(false);
+    expect(skipped.hasDelayedExertionWorsening).toBe(false);
+
     const lowRiskInput = evaluatePreventiveContext(
       {
         duration: 'under_2w',
-        trajectory: 'improving',
         recovery: 'usually',
+        exertion: 'tolerable',
         limitation: 'none',
       },
       'ru'
@@ -208,17 +213,32 @@ describe('DEV-TOOLS-004.3 — Meaningful Health Dynamics (R01–R08)', () => {
     expect(lowRiskInput.summaryText).toContain('не исключают медицинских причин');
     expect(lowRiskInput.summaryText).toContain('независимо от балла');
 
-    const highRiskInput = evaluatePreventiveContext(
+    const delayedExertionRu = evaluatePreventiveContext(
       {
         duration: 'over_3m',
-        trajectory: 'worsening',
         recovery: 'rarely',
+        exertion: 'delayed_worsening',
+        limitation: 'significant',
+      },
+      'ru'
+    );
+    expect(delayedExertionRu.suggestDoctorConsult).toBe(true);
+    expect(delayedExertionRu.hasDelayedExertionWorsening).toBe(true);
+    expect(delayedExertionRu.summaryText).toContain('Не пытайтесь преодолевать это состояние увеличением физической нагрузки');
+
+    const delayedExertionEn = evaluatePreventiveContext(
+      {
+        duration: 'over_3m',
+        recovery: 'rarely',
+        exertion: 'delayed_worsening',
         limitation: 'significant',
       },
       'en'
     );
-    expect(highRiskInput.suggestDoctorConsult).toBe(true);
-    expect(highRiskInput.summaryText).toContain('Regardless of the numeric score');
+    expect(delayedExertionEn.suggestDoctorConsult).toBe(true);
+    expect(delayedExertionEn.hasDelayedExertionWorsening).toBe(true);
+    expect(delayedExertionEn.summaryText).toContain('Do not try to push through this by increasing physical activity');
+    expect(delayedExertionEn.summaryText).toContain('Regardless of the numeric score');
   });
 
   it('FSS-R01: createApprovedFss9Definition wires approved RU/EN texts, bands, nextSteps, and agreement summary without touching locked contract', () => {
