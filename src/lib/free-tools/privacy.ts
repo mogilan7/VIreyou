@@ -10,6 +10,9 @@ const TOOL_EVENT_NAMES = new Set([
   'tool_complete',
   'tool_save',
   'tool_repeat',
+  'save_prompt_view',
+  'save_cta_click',
+  'tool_reminder_set',
 ]);
 
 const TOOLS_PATH_RE = /^\/(?:(?:ru|en)\/)?tools(?:\/|$|\?)/i;

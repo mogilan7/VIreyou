@@ -1,11 +1,16 @@
 import type { FreeToolDefinition, ToolLocale } from './types';
 
 /**
- * DEV-TOOLS-003 — Deterministic answer profile & descriptive summary (NO LLM).
- * - Summarizes what the user actually reported over the recall period.
- * - Handles identical scores, all-min, all-max, and ties cleanly.
- * - Never applies clinical thresholds, diagnoses, causes, or risk categories.
+ * DEV-TOOLS-003.1 — Deterministic answer profile & localized formatting (NO LLM).
+ * - R03: Natural narrative 100% consistent with mostFrequent/leastFrequent lists (no "и ещё N").
+ * - R04: Uses the 7 original response options & per-item scores (no arbitrary 3-5 "Умеренно" buckets).
+ *        Localizes decimal separators: 4,11 (RU) and 4.11 (EN).
  */
+
+export function formatToolNumber(value: number, decimals: number, locale: ToolLocale): string {
+  const fixed = value.toFixed(decimals);
+  return locale === 'ru' ? fixed.replace('.', ',') : fixed;
+}
 
 export interface AnswerProfileItem {
   index: number;
@@ -13,6 +18,12 @@ export interface AnswerProfileItem {
   question: string;
   value: number;
   optionLabel: string;
+}
+
+export interface OptionCount {
+  value: number;
+  label: string;
+  count: number;
 }
 
 export interface AnswerProfile {
@@ -23,21 +34,18 @@ export interface AnswerProfile {
   uniformValue: number | null;
   mostFrequent: AnswerProfileItem[];
   leastFrequent: AnswerProfileItem[];
-  /** Purely descriptive frequency counts across the user's own ratings (never clinical categories). */
-  distribution: {
-    lowFrequency: number;      // 1..2 (Никогда / Очень редко)
-    moderateFrequency: number; // 3..5 (Редко / Иногда / Часто)
-    highFrequency: number;     // 6..7 (Очень часто / Постоянно)
-  };
+  /** All items sorted from highest to lowest score for per-item horizontal bars. */
+  sortedItems: AnswerProfileItem[];
+  /** Exact counts across the tool's original response options (1..7). */
+  optionCounts: OptionCount[];
   narrative: string;
 }
 
-function joinLabels(labels: string[], locale: ToolLocale, limit = 3): string {
-  const slice = labels.slice(0, limit);
-  if (slice.length === 1) return slice[0];
+function joinAllLabels(labels: string[], locale: ToolLocale): string {
+  if (labels.length === 0) return '';
+  if (labels.length === 1) return labels[0];
   const conj = locale === 'ru' ? ' и ' : ' and ';
-  if (slice.length === 2) return `${slice[0]}${conj}${slice[1]}`;
-  return `${slice.slice(0, -1).join(', ')}${conj}${slice[slice.length - 1]}`;
+  return `${labels.slice(0, -1).join(', ')}${conj}${labels[labels.length - 1]}`;
 }
 
 export function buildAnswerProfile(
@@ -67,38 +75,29 @@ export function buildAnswerProfile(
 
   const mostFrequent = items.filter((i) => i.value === maxScore);
   const leastFrequent = isUniform ? [] : items.filter((i) => i.value === minScore);
+  const sortedItems = [...items].sort((a, b) => b.value - a.value || a.index - b.index);
 
-  const distribution = {
-    lowFrequency: values.filter((v) => v <= 2).length,
-    moderateFrequency: values.filter((v) => v >= 3 && v <= 5).length,
-    highFrequency: values.filter((v) => v >= 6).length,
-  };
+  const optionCounts: OptionCount[] = def.responseOptions.map((opt) => ({
+    value: opt.value,
+    label: opt.label?.[locale] || String(opt.value),
+    count: values.filter((v) => v === opt.value).length,
+  }));
 
   let narrative: string;
   if (isUniform) {
     const optText = items[0]?.optionLabel || String(minScore);
     narrative = ru
-      ? `За ${ad.recallPeriod.toLowerCase()} вы оценили все ${def.itemCount} проявлений одинаково: «${optText}» (${minScore} из 7). Эти наблюдения могут помочь вам описать своё самочувствие при разговоре с врачом.`
-      : `Over the ${ad.recallPeriod.toLowerCase()}, you rated all ${def.itemCount} items identically: "${optText}" (${minScore} of 7). These observations may help you describe how you feel when speaking with a doctor.`;
+      ? `За ${ad.recallPeriod.toLowerCase()} вы оценили все ${def.itemCount} проявлений одинаково: «${optText}» (${minScore} из 7). Это говорит об однородном профиле ответов без выраженного перекоса в сторону отдельных ситуаций.`
+      : `Over the ${ad.recallPeriod.toLowerCase()}, you rated all ${def.itemCount} items identically: "${optText}" (${minScore} of 7). This reflects a uniform response profile across all situations.`;
   } else {
-    const topPhrase = joinLabels(mostFrequent.map((i) => i.label), locale, 2);
-    const lowPhrase = joinLabels(leastFrequent.map((i) => i.label), locale, 2);
-    const extraTop =
-      mostFrequent.length > 2
-        ? ru
-          ? ` (и ещё ${mostFrequent.length - 2})`
-          : ` (and ${mostFrequent.length - 2} more)`
-        : '';
-    const extraLow =
-      leastFrequent.length > 2
-        ? ru
-          ? ` (и ещё ${leastFrequent.length - 2})`
-          : ` (and ${leastFrequent.length - 2} more)`
-        : '';
+    const topPhrase = joinAllLabels(mostFrequent.map((i) => i.label), locale);
+    const lowPhrase = joinAllLabels(leastFrequent.map((i) => i.label), locale);
+    const topOpt = mostFrequent[0]?.optionLabel || String(maxScore);
+    const lowOpt = leastFrequent[0]?.optionLabel || String(minScore);
 
     narrative = ru
-      ? `За ${ad.recallPeriod.toLowerCase()} вы чаще всего отмечали ${topPhrase}${extraTop} (${maxScore} из 7). При этом ${lowPhrase}${extraLow} отмечалось реже (${minScore} из 7). Эти наблюдения могут помочь вам описать своё самочувствие при разговоре с врачом.`
-      : `Over the ${ad.recallPeriod.toLowerCase()}, you most often noted ${topPhrase}${extraTop} (${maxScore} of 7), while ${lowPhrase}${extraLow} occurred less often (${minScore} of 7). These observations may help you describe how you feel when speaking with a doctor.`;
+      ? `За ${ad.recallPeriod.toLowerCase()} чаще всего вы отмечали (${maxScore} из 7 — «${topOpt}»): ${topPhrase}. Реже всего встречались (${minScore} из 7 — «${lowOpt}»): ${lowPhrase}.`
+      : `Over the ${ad.recallPeriod.toLowerCase()}, you most often noted (${maxScore} of 7 — "${topOpt}"): ${topPhrase}. Less frequent (${minScore} of 7 — "${lowOpt}"): ${lowPhrase}.`;
   }
 
   return {
@@ -109,7 +108,8 @@ export function buildAnswerProfile(
     uniformValue: isUniform ? minScore : null,
     mostFrequent,
     leastFrequent,
-    distribution,
+    sortedItems,
+    optionCounts,
     narrative,
   };
 }

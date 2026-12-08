@@ -1,5 +1,5 @@
 import type { HistorySeries } from './history';
-import type { AnswerProfile } from './summary';
+import { formatToolNumber, type AnswerProfile } from './summary';
 import type { FreeToolDefinition, ToolLocale, ToolScoreResult } from './types';
 
 /**
@@ -248,9 +248,10 @@ export function buildDoctorReportModel(params: {
     licenseReference: ad.licenseReference,
     metrics: result.metrics.map((m) => {
       const mDef = def.scoring.metrics.find((x) => x.key === m.key);
+      const dec = mDef?.decimals ?? 0;
       return {
         label: mDef ? mDef.label[locale] : m.key,
-        display: m.display,
+        display: formatToolNumber(m.value, dec, locale),
         range: `${m.min}–${m.max}`,
       };
     }),

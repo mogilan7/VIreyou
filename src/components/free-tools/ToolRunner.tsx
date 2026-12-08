@@ -8,14 +8,13 @@ import { trackFreeToolsEvent } from '@/lib/free-tools/analytics';
 import { deleteFreeToolResult, getFreeToolHistory, saveFreeToolResult } from '@/actions/free-tools';
 import type { GateMode } from '@/lib/free-tools/publication-gate';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale, ToolScoreResult } from '@/lib/free-tools/types';
-import HistoryChart from './HistoryChart';
 import QuantitativeResultCard from './QuantitativeResultCard';
 import ScientificInterpretationCard from './ScientificInterpretationCard';
-import ToolLimitationsCard from './ToolLimitationsCard';
 import NextStepsCard from './NextStepsCard';
 import PracticalGuidanceCard from './PracticalGuidanceCard';
 import UserObservationsInput from './UserObservationsInput';
 import DoctorReportActions from './DoctorReportActions';
+import RetentionHistoryCard from './RetentionHistoryCard';
 import { buildAnswerProfile } from '@/lib/free-tools/summary';
 import {
   buildDoctorReportModel,
@@ -378,13 +377,37 @@ export default function ToolRunner({
               {t.result}
             </h2>
 
+            {/* 1–2. Quantitative score & visual scale */}
             <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
-            {answerProfile && <PracticalGuidanceCard profile={answerProfile} locale={locale} />}
-            <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
-            <ToolLimitationsCard def={def} locale={locale} />
-            <NextStepsCard nextSteps={nextSteps} locale={locale} />
 
-            <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
+            {/* 3–5. Individual descriptive summary, per-item profile & combined next steps */}
+            {answerProfile && <PracticalGuidanceCard profile={answerProfile} locale={locale} />}
+
+            {/* Approved scientific contract interpretation & next steps (hidden for unapproved/demo tools) */}
+            {!def.isSynthetic && interpretation.approved && (
+              <>
+                <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
+                {nextSteps.approved && <NextStepsCard nextSteps={nextSteps} locale={locale} />}
+              </>
+            )}
+          </div>
+
+          {/* 6. Doctor report (PDF & Print) directly after meaningful result */}
+          <DoctorReportActions model={reportModel} />
+
+          <div className="space-y-4 print:hidden">
+            {/* 7. Voluntary observations & repeat / save actions */}
+            <UserObservationsInput
+              locale={locale}
+              includeInReport={includePersonalConsent}
+              onIncludeChange={setIncludePersonalConsent}
+              participantLabel={participantLabel}
+              onParticipantLabelChange={setParticipantLabel}
+              observations={userObservations}
+              onObservationsChange={setUserObservations}
+            />
+
+            <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3">
               <div className="flex flex-col sm:flex-row gap-3">
                 <button
                   type="button"
@@ -394,7 +417,7 @@ export default function ToolRunner({
                 >
                   {t.repeat}
                 </button>
-                {canPersist && isAuthenticated ? (
+                {canPersist && isAuthenticated && (
                   <button
                     type="button"
                     data-testid="tool-save"
@@ -404,15 +427,6 @@ export default function ToolRunner({
                   >
                     {saving ? t.saving : t.save}
                   </button>
-                ) : mode === 'PUBLIC' && !isAuthenticated ? (
-                  <Link
-                    href="/login"
-                    className="min-h-[44px] px-5 rounded-2xl border border-slate-300 text-slate-800 text-sm font-semibold inline-flex items-center"
-                  >
-                    {t.signIn}
-                  </Link>
-                ) : (
-                  <span className="text-xs text-slate-500 self-center">{t.saveOff}</span>
                 )}
               </div>
               {feedback && (
@@ -424,56 +438,21 @@ export default function ToolRunner({
                 </p>
               )}
             </div>
-
-            <UserObservationsInput
-              locale={locale}
-              includeInReport={includePersonalConsent}
-              onIncludeChange={setIncludePersonalConsent}
-              participantLabel={participantLabel}
-              onParticipantLabelChange={setParticipantLabel}
-              observations={userObservations}
-              onObservationsChange={setUserObservations}
-            />
           </div>
-
-          <DoctorReportActions model={reportModel} />
         </div>
       )}
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 print:hidden" data-testid="tool-history">
-        <h2 className="text-lg font-bold text-slate-900">{t.history}</h2>
-        {canPersist && isAuthenticated ? (
-          <>
-            <HistoryChart def={def} locale={locale} series={historySeries} />
-            {history.length > 0 && (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {history.map((h) => (
-                  <li key={h.id} className="flex items-center justify-between py-2 gap-3">
-                    <span>
-                      {new Date(h.createdAt).toLocaleString(locale === 'ru' ? 'ru-RU' : 'en-US')} ·{' '}
-                      {h.metrics.map((m) => `${m.key}: ${m.display}`).join(', ')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => remove(h.id)}
-                      className="min-h-[44px] px-3 text-red-700 underline text-xs"
-                    >
-                      {t.del}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        ) : demoSeries.length > 0 ? (
-          <>
-            <p className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-2.5">{t.demoHistory}</p>
-            <HistoryChart def={def} locale={locale} series={demoSeries} />
-          </>
-        ) : (
-          <p className="text-sm text-slate-500">{t.freeNote}</p>
-        )}
-      </section>
+      {/* 8. Measurement history / demo retention chart & .ics calendar reminder */}
+      <RetentionHistoryCard
+        def={def}
+        locale={locale}
+        canPersist={canPersist}
+        isAuthenticated={isAuthenticated}
+        history={history}
+        historySeries={historySeries}
+        demoSeries={demoSeries}
+        onDelete={remove}
+      />
     </div>
   );
 }

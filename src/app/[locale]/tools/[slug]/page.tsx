@@ -45,9 +45,21 @@ export default async function ToolPage({ params }: { params: Params }) {
     );
   }
 
+  const ru = locale === 'ru';
+
   return (
     <ToolsShell locale={locale} switchPath={`/tools/${slug}`}>
-      <ToolNotice def={def} locale={locale} />
+      {def.isSynthetic && (
+        <p
+          role="alert"
+          data-testid="tool-synthetic-warning"
+          className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm font-semibold text-amber-900 print:hidden"
+        >
+          {ru
+            ? 'Демонстрационный невалидированный опросник (закрытый Preview). Не является медицинским тестом и не используется для постановки диагноза.'
+            : 'Unvalidated demonstration questionnaire (closed Preview). Not a medical test and must not be used for diagnosis.'}
+        </p>
+      )}
       <ToolRunner
         def={def}
         locale={locale}
@@ -55,6 +67,7 @@ export default async function ToolPage({ params }: { params: Params }) {
         canPersist={gate.canPersist}
         isAuthenticated={Boolean(viewer.userId)}
       />
+      <ToolNotice def={def} locale={locale} />
     </ToolsShell>
   );
 }

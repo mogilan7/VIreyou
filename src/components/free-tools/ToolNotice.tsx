@@ -21,22 +21,10 @@ export default function ToolNotice({ def, locale }: { def: FreeToolDefinition; l
 
   return (
     <aside
-      aria-label={ru ? 'Информация об инструменте' : 'Tool information'}
+      aria-label={ru ? 'Сведения о методике и ограничениях' : 'Methodology and limitations'}
       className="rounded-3xl border border-brand-sage/40 bg-white p-4 sm:p-5 space-y-2.5 text-xs sm:text-sm text-slate-700 print:hidden"
       data-testid="tool-notice"
     >
-      {def.isSynthetic && (
-        <p
-          role="alert"
-          data-testid="tool-synthetic-warning"
-          className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 font-semibold text-amber-900 text-xs sm:text-sm"
-        >
-          {ru
-            ? 'Демонстрационный невалидированный опросник (закрытый Preview). Не является медицинским тестом и не используется для постановки диагноза.'
-            : 'Unvalidated demonstration questionnaire (closed Preview). Not a medical test and must not be used for diagnosis.'}
-        </p>
-      )}
-
       <p className="leading-relaxed text-slate-600">{text.join(' ')}</p>
 
       <details className="text-xs text-slate-600">

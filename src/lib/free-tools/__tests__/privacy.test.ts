@@ -12,8 +12,18 @@ const walk = (dir: string): string[] =>
   );
 
 describe('DEV-TOOLS-001.7 — analytics & privacy', () => {
-  it('has the six universal events', () => {
-    expect(FREE_TOOLS_EVENTS).toEqual(['free_tools_view', 'tool_view', 'tool_start', 'tool_complete', 'tool_save', 'tool_repeat']);
+  it('has the universal free-tools & retention events', () => {
+    expect(FREE_TOOLS_EVENTS).toEqual([
+      'free_tools_view',
+      'tool_view',
+      'tool_start',
+      'tool_complete',
+      'tool_save',
+      'tool_repeat',
+      'save_prompt_view',
+      'save_cta_click',
+      'tool_reminder_set',
+    ]);
   });
   it('payload is allow-listed: no scores, answers, categories, ids, UTM or free text', () => {
     const p = buildFreeToolsPayload({ toolId: 'fss-9', instrumentVersion: 'synthetic-test-v1', isSynthetic: true, locale: 'ru' });

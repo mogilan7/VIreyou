@@ -11,7 +11,10 @@ export type FreeToolsEvent =
   | 'tool_start'
   | 'tool_complete'
   | 'tool_save'
-  | 'tool_repeat';
+  | 'tool_repeat'
+  | 'save_prompt_view'
+  | 'save_cta_click'
+  | 'tool_reminder_set';
 
 export const FREE_TOOLS_EVENTS: FreeToolsEvent[] = [
   'free_tools_view',
@@ -20,6 +23,9 @@ export const FREE_TOOLS_EVENTS: FreeToolsEvent[] = [
   'tool_complete',
   'tool_save',
   'tool_repeat',
+  'save_prompt_view',
+  'save_cta_click',
+  'tool_reminder_set',
 ];
 
 export interface FreeToolsPayload {
