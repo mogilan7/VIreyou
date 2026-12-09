@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   evaluatePreventiveContext,
   type ActivityLimitation,
@@ -27,11 +27,13 @@ export default function PreventiveContextCard({
   const ru = locale === 'ru';
   const [ctx, setCtx] = useState<PreventiveContextAnswers>({});
   const [doctorNote, setDoctorNote] = useState('');
-  const summary = evaluatePreventiveContext(ctx, locale);
+  const summary = useMemo(() => evaluatePreventiveContext(ctx, locale), [ctx, locale]);
+  const onChangeRef = useRef(onObservationsChange);
+  onChangeRef.current = onObservationsChange;
 
   useEffect(() => {
-    onObservationsChange?.({ summary, doctorNote });
-  }, [summary, doctorNote, onObservationsChange]);
+    onChangeRef.current?.({ summary, doctorNote });
+  }, [summary, doctorNote]);
 
   const durations: Array<{ value: FatigueDuration; label: string }> = ru
     ? [
