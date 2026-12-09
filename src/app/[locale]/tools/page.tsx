@@ -61,15 +61,8 @@ export default async function ToolsIndexPage({ params }: { params: Promise<{ loc
                 <a
                   href={`/${locale}/tools/${def.slug}`}
                   data-testid={`tool-card-${def.toolId}`}
-                  className={`block h-full rounded-3xl bg-white p-5 hover:shadow-md transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B3B2B] ${
-                    def.isSynthetic ? 'border-2 border-dashed border-amber-300' : 'border border-slate-200'
-                  }`}
+                  className="block h-full rounded-3xl bg-white p-5 hover:shadow-md transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B3B2B] border border-slate-200"
                 >
-                  {def.isSynthetic && (
-                    <span className="inline-block mb-2 text-[10px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                      {ru ? 'Демонстрационный тест · закрытый доступ' : 'Demonstration test · restricted access'}
-                    </span>
-                  )}
                   <h3 className="font-bold text-slate-900">{def.adaptations[locale].title}</h3>
                   <p className="text-sm text-slate-600 mt-1">{def.adaptations[locale].description}</p>
                   <p className="text-xs text-slate-500 mt-3">
