@@ -177,13 +177,10 @@ export function NextStepsCombinedCard({
       className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-4"
       data-testid="next-steps-combined"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
         <h3 className="text-lg font-bold text-slate-900">
           {ru ? 'Что можно сделать дальше' : 'What you can do next'}
         </h3>
-        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
-          {ru ? 'Демонстрационные ориентиры (ожидают научного согласования)' : 'Demo guidance (pending scientific review)'}
-        </span>
       </div>
 
       <div className="space-y-3 text-sm text-slate-700">
