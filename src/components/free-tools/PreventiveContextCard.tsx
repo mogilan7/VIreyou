@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   evaluatePreventiveContext,
   type ActivityLimitation,
   type ExertionResponse,
   type FatigueDuration,
   type PreventiveContextAnswers,
+  type PreventiveContextSummary,
   type RestRecovery,
 } from '@/lib/free-tools/preventive';
 import type { ToolLocale } from '@/lib/free-tools/types';
@@ -16,11 +17,21 @@ import type { ToolLocale } from '@/lib/free-tools/types';
  * - Entire block can be skipped.
  * - Free-text doctor note stays strictly in local React state (never sent to server/analytics/LLM/Telegram).
  */
-export default function PreventiveContextCard({ locale }: { locale: ToolLocale }) {
+export default function PreventiveContextCard({
+  locale,
+  onObservationsChange,
+}: {
+  locale: ToolLocale;
+  onObservationsChange?: (obs: { summary: PreventiveContextSummary; doctorNote: string }) => void;
+}) {
   const ru = locale === 'ru';
   const [ctx, setCtx] = useState<PreventiveContextAnswers>({});
   const [doctorNote, setDoctorNote] = useState('');
   const summary = evaluatePreventiveContext(ctx, locale);
+
+  useEffect(() => {
+    onObservationsChange?.({ summary, doctorNote });
+  }, [summary, doctorNote, onObservationsChange]);
 
   const durations: Array<{ value: FatigueDuration; label: string }> = ru
     ? [

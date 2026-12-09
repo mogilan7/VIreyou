@@ -10,9 +10,11 @@ import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale, ToolScoreR
 import QuantitativeResultCard from './QuantitativeResultCard';
 import ScientificInterpretationCard from './ScientificInterpretationCard';
 import NextStepsCard from './NextStepsCard';
-import { AnswerProfileCard, AnswerSummaryCard, NextStepsCombinedCard } from './PracticalGuidanceCard';
+import { AnswerSummaryCard, NextStepsCombinedCard } from './PracticalGuidanceCard';
 import PreventiveContextCard from './PreventiveContextCard';
 import RetentionHistoryCard from './RetentionHistoryCard';
+import DoctorDetailedResultCard from './DoctorDetailedResultCard';
+import type { PreventiveContextSummary } from '@/lib/free-tools/preventive';
 import { buildAnswerProfile } from '@/lib/free-tools/summary';
 import {
   clearPendingToolDraft,
@@ -40,7 +42,9 @@ const T = {
     result: 'Результат',
     noInterp: 'Интерпретация, пороговые значения и категории не применяются.',
     repeat: 'Пройти заново',
-    save: 'Сохранить результат',
+    save: 'Сохранить результат бесплатно',
+    authSave: 'Войти и сохранить результат бесплатно',
+    previewSaveDisabled: 'Сохранение в этом режиме Preview отключено (тестовая база данных не подключена). Ваш результат не записан.',
     saving: 'Сохранение…',
     saved: 'Результат сохранён в личном кабинете.',
     viewDynamics: 'Открыть «Моё здоровье в динамике» →',
@@ -68,7 +72,9 @@ const T = {
     result: 'Result',
     noInterp: 'Interpretation, thresholds and categories are not applied.',
     repeat: 'Start over',
-    save: 'Save result',
+    save: 'Save result for free',
+    authSave: 'Sign in & save result for free',
+    previewSaveDisabled: 'Saving is disabled in this Preview mode (test database is not connected). Your result has not been saved.',
     saving: 'Saving…',
     saved: 'Result saved to your account.',
     viewDynamics: 'Open "My health dynamics" →',
@@ -116,6 +122,10 @@ export default function ToolRunner({
   const [history, setHistory] = useState<SavedToolResultSummary[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [measuredAtIso, setMeasuredAtIso] = useState<string | undefined>(undefined);
+  const [observations, setObservations] = useState<{ summary: PreventiveContextSummary | null; doctorNote: string }>({
+    summary: null,
+    doctorNote: '',
+  });
   const started = useRef(false);
   const completedOnce = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -425,30 +435,17 @@ export default function ToolRunner({
             {t.result}
           </h2>
 
-          {/* 1: Понятный вывод */}
-          {answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} scaleMode={def.scaleMode} />}
-
-          {/* 2: Количественный результат */}
+          {/* Level 1.1: Один главный показатель (средний балл) и простая шкала */}
           <QuantitativeResultCard def={def} result={result} locale={locale} measuredAtIso={measuredAtIso} />
 
-          {/* 3: Дополнительная информация о самочувствии (необязательный превентивный блок) */}
-          <PreventiveContextCard locale={locale} />
-
-          {/* 4–5: Индивидуальный профиль (для шкал частоты) + Практические действия и вопросы врачу */}
-          {def.scaleMode !== 'agreement' && answerProfile && (
-            <AnswerProfileCard profile={answerProfile} locale={locale} />
-          )}
-          {answerProfile && <NextStepsCombinedCard profile={answerProfile} locale={locale} />}
-
-          {/* Approved scientific contract interpretation & next steps (hidden for unapproved/demo tools) */}
-          {!def.isSynthetic && interpretation.approved && (
-            <>
-              <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
-              {nextSteps.approved && <NextStepsCard nextSteps={nextSteps} locale={locale} />}
-            </>
+          {/* Level 1.2: Понятное объяснение результата */}
+          {!def.isSynthetic && interpretation.approved ? (
+            <ScientificInterpretationCard interpretation={interpretation} locale={locale} />
+          ) : (
+            answerProfile && <AnswerSummaryCard profile={answerProfile} locale={locale} scaleMode={def.scaleMode} />
           )}
 
-          {/* 6: Явное согласие и сохранение результата (при авторизации / возврате после регистрации) */}
+          {/* Level 1.3: Заметная кнопка бесплатного сохранения (ДО подробного отчёта для врача) */}
           <div className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3" data-testid="save-control-card">
             {canPersist && isAuthenticated && !savedConfirmed && (
               <div className="space-y-3">
@@ -470,6 +467,15 @@ export default function ToolRunner({
               </div>
             )}
 
+            {!canPersist && isAuthenticated && (
+              <p
+                data-testid="save-preview-disabled"
+                className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs sm:text-sm text-amber-950"
+              >
+                {t.previewSaveDisabled}
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-3">
               {canPersist && isAuthenticated && !savedConfirmed && (
                 <button
@@ -480,6 +486,16 @@ export default function ToolRunner({
                   className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold disabled:opacity-40"
                 >
                   {saving ? t.saving : t.save}
+                </button>
+              )}
+              {!isAuthenticated && (
+                <button
+                  type="button"
+                  data-testid="tool-auth-save"
+                  onClick={startAuthSave}
+                  className="min-h-[44px] px-5 rounded-2xl bg-[#1B3B2B] text-white text-sm font-bold"
+                >
+                  {t.authSave}
                 </button>
               )}
               {pendingNonce && !savedConfirmed && (
@@ -522,10 +538,20 @@ export default function ToolRunner({
               </div>
             )}
           </div>
+
+          {/* Level 1.4: Практические дальнейшие действия и медицинская маршрутизация */}
+          {!def.isSynthetic && nextSteps.approved ? (
+            <NextStepsCard nextSteps={nextSteps} locale={locale} />
+          ) : (
+            answerProfile && <NextStepsCombinedCard profile={answerProfile} locale={locale} />
+          )}
+
+          {/* Level 1.5: Добровольные дополнительные наблюдения */}
+          <PreventiveContextCard locale={locale} onObservationsChange={setObservations} />
         </div>
       )}
 
-      {/* 6–7: Сохранение, динамика и календарное напоминание */}
+      {/* Level 1.6: Персональная динамика и календарное напоминание */}
       <RetentionHistoryCard
         def={def}
         locale={locale}
@@ -540,6 +566,19 @@ export default function ToolRunner({
         demoSeries={demoSeries}
         onDelete={remove}
       />
+
+      {/* Level 2: Раскрываемый подробный результат для врача */}
+      {step === 'result' && result && (
+        <DoctorDetailedResultCard
+          def={def}
+          result={result}
+          locale={locale}
+          measuredAtIso={measuredAtIso}
+          preventiveSummary={observations.summary}
+          doctorNote={observations.doctorNote}
+          history={history}
+        />
+      )}
     </div>
   );
 }
