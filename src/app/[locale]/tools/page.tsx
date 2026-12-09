@@ -8,6 +8,8 @@ import { getIndexableToolPaths, getVisibleCatalog, isSyntheticPreviewEnvOpen } f
 import { resolveToolViewer } from '@/lib/free-tools/viewer';
 import type { ToolLocale } from '@/lib/free-tools/types';
 
+export const dynamic = 'force-dynamic';
+
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
   const indexable = getIndexableToolPaths().some((p) => p.startsWith(`/${locale}/tools/`));
@@ -65,7 +67,7 @@ export default async function ToolsIndexPage({ params }: { params: Promise<{ loc
                 >
                   {def.isSynthetic && (
                     <span className="inline-block mb-2 text-[10px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                      {ru ? 'Синтетический тест · закрытый Preview' : 'Synthetic test · closed Preview'}
+                      {ru ? 'Демонстрационный тест · закрытый доступ' : 'Demonstration test · restricted access'}
                     </span>
                   )}
                   <h3 className="font-bold text-slate-900">{def.adaptations[locale].title}</h3>

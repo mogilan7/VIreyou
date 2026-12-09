@@ -1,19 +1,32 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { redirect } from '@/i18n/routing'
 import { createClient } from '@/utils/supabase/server'
 import { normalizePortalUtm } from '@/lib/analytics/attribution'
+import { resolveSafeAuthOrigin, sanitizeAuthNextPath } from '@/lib/auth/safe-origin'
 import fs from 'fs';
 
 const logPath = '/tmp/api-debug.log';
 
+async function resolveOrigin(): Promise<string> {
+    try {
+        const hdrs = await headers();
+        return resolveSafeAuthOrigin({
+            forwardedHost: hdrs.get('x-forwarded-host'),
+            host: hdrs.get('host'),
+            forwardedProto: hdrs.get('x-forwarded-proto'),
+        });
+    } catch {
+        return resolveSafeAuthOrigin({});
+    }
+}
+
 function sanitizeNextPath(raw: FormDataEntryValue | null): string | null {
     if (typeof raw !== 'string') return null;
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('://')) return null;
-    return trimmed;
+    const sanitized = sanitizeAuthNextPath(raw, '');
+    return sanitized || null;
 }
 
 export async function login(formData: FormData, locale: string) {
@@ -72,9 +85,10 @@ export async function signup(formData: FormData) {
     }
 
     const rawNext = sanitizeNextPath(formData.get('next'));
+    const origin = await resolveOrigin();
     const callbackUrl = rawNext
-        ? `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback?next=${encodeURIComponent(rawNext)}`
-        : `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback`;
+        ? `${origin}/api/auth/callback?next=${encodeURIComponent(rawNext)}`
+        : `${origin}/api/auth/callback`;
 
     log(`Attempt for email: ${data.email}`);
     const { error } = await supabase.auth.signUp({
@@ -111,8 +125,9 @@ export async function resetPasswordForEmail(formData: FormData) {
     const email = formData.get('email') as string
 
     log(`Attempt for email: ${email}`);
+    const origin = await resolveOrigin();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/api/auth/callback?next=/update-password`,
+        redirectTo: `${origin}/api/auth/callback?next=/update-password`,
     })
 
     if (error) {

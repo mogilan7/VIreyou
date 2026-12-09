@@ -74,8 +74,8 @@ export default function CalendarReminderCard({
     setErrorMsg(null);
     setStatusMsg(
       ru
-        ? `Файл .ics на ${dateStr} ${timeStr} (${timeZone}) скачан. Откройте его, чтобы добавить событие в Apple Calendar, Google Calendar или Outlook.`
-        : `.ics file for ${dateStr} ${timeStr} (${timeZone}) downloaded. Open it to add the event to Apple Calendar, Google Calendar, or Outlook.`
+        ? `Файл напоминания для календаря на ${dateStr} ${timeStr} (${timeZone}) скачан. Откройте его, чтобы добавить событие в Apple Calendar, Google Calendar или Outlook.`
+        : `Calendar reminder file for ${dateStr} ${timeStr} (${timeZone}) downloaded. Open it to add the event to Apple Calendar, Google Calendar, or Outlook.`
     );
   };
 
@@ -87,7 +87,7 @@ export default function CalendarReminderCard({
       <div className="flex items-center gap-2">
         <Calendar className="w-4 h-4 text-[#1B3B2B]" />
         <h4 className="text-sm font-bold text-slate-900">
-          {ru ? 'Напоминание о повторном измерении (.ics)' : 'Schedule a repeat check (.ics)'}
+          {ru ? 'Напоминание о повторном измерении' : 'Schedule a repeat check'}
         </h4>
       </div>
       <p className="text-xs text-slate-600">
@@ -167,7 +167,7 @@ export default function CalendarReminderCard({
           onClick={downloadIcs}
           className="min-h-[40px] px-4 rounded-xl bg-[#1B3B2B] text-white font-semibold ml-auto"
         >
-          {ru ? 'Добавить в календарь (.ics)' : 'Add to calendar (.ics)'}
+          {ru ? 'Добавить в календарь' : 'Add to calendar'}
         </button>
       </div>
       {errorMsg && (

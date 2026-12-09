@@ -17,6 +17,7 @@ export type ToolCategoryId = 'energy-fatigue' | 'sleep' | 'cognition' | 'nutriti
 export type LicenseStatus = 'CONFIRMED' | 'PENDING' | 'RIGHTS_NOT_CONFIRMED' | 'NOT_APPLICABLE_SYNTHETIC';
 export type ReviewStatus = 'APPROVED' | 'PENDING' | 'NOT_STARTED' | 'NOT_REQUIRED';
 export type ApprovalStatus = 'AUTHORIZED' | 'NOT_AUTHORIZED';
+export type ScoreDirection = 'lower_is_better' | 'higher_is_better' | 'neutral';
 
 export interface ResponseOption {
   value: number;
@@ -37,6 +38,13 @@ export interface MetricDefinition {
 export interface ScoringDefinition {
   /** Missing answers are never substituted unless an approved scientific contract says otherwise. */
   missingPolicy: 'reject_incomplete';
+  /** Interpretation direction for the primary score (per instrument and version). */
+  scoreDirection?: ScoreDirection;
+  /** Optional human-readable labels for the top and bottom of the chart axis. */
+  scaleAxisLabels?: {
+    high: Record<ToolLocale, string>;
+    low: Record<ToolLocale, string>;
+  };
   metrics: MetricDefinition[];
 }
 

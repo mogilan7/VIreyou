@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { deleteFreeToolResult } from '@/actions/free-tools';
 import { groupHistorySeries } from '@/lib/free-tools/history';
-import { computeAbsoluteDelta } from '@/lib/free-tools/report';
 import { formatToolNumber } from '@/lib/free-tools/summary';
 import type { FreeToolDefinition, SavedToolResultSummary, ToolLocale } from '@/lib/free-tools/types';
 import HistoryChart from '@/components/free-tools/HistoryChart';
@@ -89,11 +88,6 @@ export default function DynamicsDashboard({
           {groups.map(({ def, items }) => {
             const ad = def.adaptations[locale];
             const series = groupHistorySeries(items);
-            const primaryDef = def.scoring.metrics.find((m) => m.primary) || def.scoring.metrics[0];
-            const latestSeries = series[0];
-            const delta = computeAbsoluteDelta(latestSeries, primaryDef.key, primaryDef.decimals, locale);
-            const fmtDelta = (v: number | null) =>
-              v === null ? '—' : v > 0 ? `+${formatToolNumber(v, primaryDef.decimals, locale)}` : formatToolNumber(v, primaryDef.decimals, locale);
 
             return (
               <section
@@ -117,37 +111,6 @@ export default function DynamicsDashboard({
                     {ru ? 'Пройти повторно' : 'Take again'}
                   </a>
                 </div>
-
-                {delta && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                    <div className="rounded-2xl bg-brand-bg border border-slate-200 p-3">
-                      <p className="text-slate-500">{ru ? 'Первое измерение' : 'First measurement'}</p>
-                      <p className="text-lg font-bold text-slate-900">
-                        {formatToolNumber(delta.firstValue, primaryDef.decimals, locale)}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-brand-bg border border-slate-200 p-3">
-                      <p className="text-slate-500">{ru ? 'Последнее измерение' : 'Latest measurement'}</p>
-                      <p className="text-lg font-bold text-[#1B3B2B]">
-                        {formatToolNumber(delta.latestValue, primaryDef.decimals, locale)}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-brand-bg border border-slate-200 p-3">
-                      <p className="text-slate-500">{ru ? 'Изменение (пред. / первое)' : 'Change (prev / first)'}</p>
-                      <p className="text-lg font-bold text-slate-900">
-                        {fmtDelta(delta.deltaFromPrevious)} / {fmtDelta(delta.deltaFromFirst)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {items.length === 1 && (
-                  <p className="text-xs text-slate-600">
-                    {ru
-                      ? 'Зафиксирована начальная точка. После второго измерения на графике появится динамика.'
-                      : 'Initial baseline recorded. A trend line will appear after your second measurement.'}
-                  </p>
-                )}
 
                 <HistoryChart def={def} locale={locale} series={series} />
 

@@ -12,6 +12,8 @@ import type { ToolLocale } from '@/lib/free-tools/types';
 
 type Params = Promise<{ locale: string; slug: string }>;
 
+export const dynamic = 'force-dynamic';
+
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { locale: raw, slug } = await params;
   const locale: ToolLocale = raw === 'en' ? 'en' : 'ru';
@@ -58,8 +60,8 @@ export default async function ToolPage({ params }: { params: Params }) {
           className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm font-semibold text-amber-900 print:hidden"
         >
           {ru
-            ? 'Демонстрационный невалидированный опросник (закрытый Preview). Не является медицинским тестом и не используется для постановки диагноза.'
-            : 'Unvalidated demonstration questionnaire (closed Preview). Not a medical test and must not be used for diagnosis.'}
+            ? 'Демонстрационный невалидированный опросник (закрытое тестирование). Не является медицинским тестом и не используется для постановки диагноза.'
+            : 'Unvalidated demonstration questionnaire (closed beta). Not a medical test and must not be used for diagnosis.'}
         </p>
       )}
       <ToolRunner
@@ -68,6 +70,7 @@ export default async function ToolPage({ params }: { params: Params }) {
         mode={gate.mode}
         canPersist={gate.canPersist}
         isAuthenticated={Boolean(viewer.userId)}
+        userId={viewer.userId}
       />
       <ToolNotice def={def} locale={locale} />
     </ToolsShell>

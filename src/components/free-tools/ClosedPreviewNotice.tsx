@@ -8,16 +8,16 @@ export default function ClosedPreviewNotice({ locale, signedIn }: { locale: Tool
       className="rounded-3xl border border-slate-200 bg-white p-6 text-center space-y-3"
     >
       <h1 className="text-lg font-bold text-slate-900">
-        {ru ? 'Закрытый тестовый Preview инструментов' : 'Closed Tools Test Preview'}
+        {ru ? 'Закрытый доступ к инструменту' : 'Restricted tool access'}
       </h1>
       <p className="text-sm text-slate-600">
         {signedIn
           ? ru
-            ? 'Доступ ограничен авторизованными внутренними аккаунтами (SYNTHETIC TEST ONLY).'
-            : 'Access is restricted to authorized internal accounts (SYNTHETIC TEST ONLY).'
+            ? 'Доступ открыт только для авторизованных участников тестирования.'
+            : 'Access is limited to authorized beta participants.'
           : ru
-            ? 'Войдите под авторизованным внутренним аккаунтом, чтобы открыть тестовый раздел.'
-            : 'Sign in with an authorized internal account to open the test section.'}
+            ? 'Войдите под авторизованным аккаунтом, чтобы открыть этот раздел.'
+            : 'Sign in with an authorized account to open this section.'}
       </p>
       {!signedIn && (
         <a

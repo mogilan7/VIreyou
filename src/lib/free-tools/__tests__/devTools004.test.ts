@@ -88,13 +88,13 @@ describe('DEV-TOOLS-004 — FSS-9 Contract, Preventive Block, Secure Handoff & C
 
   it('evaluates preventive context deterministically and recommends doctor visit when prolonged/worsening', () => {
     const mild = evaluatePreventiveContext(
-      { duration: 'under_2w', trajectory: 'improving', recovery: 'usually', limitation: 'none' },
+      { duration: 'under_2w', exertion: 'tolerable', recovery: 'usually', limitation: 'none' },
       'ru'
     );
     expect(mild.suggestDoctorConsult).toBe(false);
 
     const prolonged = evaluatePreventiveContext(
-      { duration: 'over_3m', trajectory: 'worsening', recovery: 'rarely', limitation: 'significant' },
+      { duration: 'over_3m', exertion: 'delayed_worsening', recovery: 'rarely', limitation: 'significant' },
       'ru'
     );
     expect(prolonged.suggestDoctorConsult).toBe(true);

@@ -5,11 +5,14 @@ import type { ToolLocale } from '@/lib/free-tools/types';
 export function AnswerSummaryCard({
   profile,
   locale,
+  scaleMode = 'frequency',
 }: {
   profile: AnswerProfile;
   locale: ToolLocale;
+  scaleMode?: 'frequency' | 'agreement';
 }) {
   const ru = locale === 'ru';
+  const isAgreement = scaleMode === 'agreement';
   return (
     <section
       className="rounded-3xl border border-brand-sage/40 bg-white p-5 sm:p-6 space-y-3"
@@ -27,7 +30,9 @@ export function AnswerSummaryCard({
           <p className="text-xs font-bold uppercase tracking-wide text-brand-forest">
             {profile.uniformValue !== null
               ? ru ? 'Оценка по всем пунктам' : 'Rating across all items'
-              : ru ? `Отмечалось чаще (${profile.maxScore} из 7)` : `Noted most often (${profile.maxScore} of 7)`}
+              : isAgreement
+                ? ru ? `Наиболее выраженное согласие (${profile.maxScore} из 7)` : `Highest agreement (${profile.maxScore} of 7)`
+                : ru ? `Отмечалось чаще (${profile.maxScore} из 7)` : `Noted most often (${profile.maxScore} of 7)`}
           </p>
           <ul className="list-disc pl-4 space-y-1 text-slate-800" data-testid="most-frequent-list">
             {profile.mostFrequent.map((item) => (
@@ -40,7 +45,9 @@ export function AnswerSummaryCard({
 
         <div className="rounded-2xl bg-brand-bg border border-brand-sage/30 p-4 space-y-1.5">
           <p className="text-xs font-bold uppercase tracking-wide text-brand-forest">
-            {ru ? `Отмечалось реже (${profile.minScore} из 7)` : `Noted less often (${profile.minScore} of 7)`}
+            {isAgreement
+              ? ru ? `Наименее выраженное согласие (${profile.minScore} из 7)` : `Lowest agreement (${profile.minScore} of 7)`
+              : ru ? `Отмечалось реже (${profile.minScore} из 7)` : `Noted less often (${profile.minScore} of 7)`}
           </p>
           {profile.leastFrequent.length === 0 ? (
             <p className="text-slate-600">
