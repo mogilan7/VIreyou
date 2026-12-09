@@ -546,8 +546,7 @@ export default function ToolRunner({
             answerProfile && <NextStepsCombinedCard profile={answerProfile} locale={locale} />
           )}
 
-          {/* Level 1.5: Добровольные дополнительные наблюдения */}
-          <PreventiveContextCard locale={locale} onObservationsChange={setObservations} />
+          {/* Level 1.5: Добровольные дополнительные наблюдения временно скрыты по решению владельца */}
         </div>
       )}
 
